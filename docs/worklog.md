@@ -308,3 +308,11 @@
   4. Chrome の final が来たらマイク状態を「文字起こし中」にする（「聞いています…」が延々と出ない）
 - 検証: `instant_live.mjs` を組み直し: 誤答 → retry で消える → 正答で 3ms で結果 / Whisper 無応答 + 誤答で 2.5 秒後に判定 /
   next question / skip / Chrome 無音で Whisper だけでも判定。iPhone 相当とブラウザ認識の経路も通過
+
+## 2026-12-19 — 「マイク ON / OFF」がチャタリング
+
+- 原因: PC では Whisper 用の録音と Chrome の認識の 2 本が動いていて、どちらもクリップの切れ目・セッションの再開のたびに
+  off → on を報告する。表示は最後に来た報告をそのまま出していたので、数百 ms ごとに ON/OFF が入れ替わった
+- 対策（`reportMic`、`Drill.tsx`）: 2 本の状態を OR で持ち、ON は即時、OFF は 600ms 続いたときだけ表示する
+- 検証: 1.5 秒ごとにセッションが切れる偽の認識 + 偽マイクで 12 秒間 50ms ごとに表示を見て、切り替わり 0 回・OFF 0 回
+  （`scratchpad/pw/micflicker.mjs`。CHROME_PATH=/usr/bin/google-chrome を使う）

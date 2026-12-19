@@ -78,6 +78,24 @@ export function Drill({
   const [repeatLive, setRepeatLive] = useState('');
   const [remaining, setRemaining] = useState(limitSec);
   const [listening, setListening] = useState(false);
+  // "Mic on" is the OR of the two recognizers, and a drop is shown only after it has lasted a moment:
+  // each engine reports off/on at every clip boundary, which flickered the indicator.
+  const micSrc = useRef({ server: false, live: false });
+  const micOffTimer = useRef<number | null>(null);
+  const reportMic = (src: 'server' | 'live', on: boolean) => {
+    micSrc.current[src] = on;
+    const any = micSrc.current.server || micSrc.current.live;
+    if (any) {
+      if (micOffTimer.current !== null) window.clearTimeout(micOffTimer.current);
+      micOffTimer.current = null;
+      setListening(true);
+    } else if (micOffTimer.current === null) {
+      micOffTimer.current = window.setTimeout(() => {
+        micOffTimer.current = null;
+        if (!micSrc.current.server && !micSrc.current.live) setListening(false);
+      }, 600);
+    }
+  };
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Short confirmation under the cue ("OK, say it again"). */
@@ -345,7 +363,7 @@ export function Drill({
   // Mount: wire the recognizer, start the first cue. Unmount: stop everything.
   useEffect(() => {
     recognizer.setKeepAlive(true);
-    recognizer.onStateChange((on) => setListening(on));
+    recognizer.onStateChange((on) => reportMic('server', on));
     recognizer.onError((code) => {
       if (code !== 'not-allowed') return setError(code);
       const detail = recognizer instanceof ServerRecognizer ? recognizer.lastMicError : null;
@@ -474,7 +492,7 @@ export function Drill({
       if (phaseRef.current === 'result') setMic('idle');
     });
     liveRec?.onStateChange((on) => {
-      if (phaseRef.current === 'result') setListening(on);
+      reportMic('live', on);
     });
     itemRef.current = items[0];
     showCue();
@@ -482,6 +500,7 @@ export function Drill({
       clearTimers();
       clearTimer(liveTimer);
       clearTimer(noteTimer);
+      clearTimer(micOffTimer);
       liveRec?.release();
       recognizer.setKeepAlive(false);
       recognizer.release();
