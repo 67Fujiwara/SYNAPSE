@@ -21,6 +21,8 @@ const errors = [];
 ctx.on('page', (p) => { p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/500|404|401/.test(m.text())) errors.push(m.text()); }); });
 await ctx.addInitScript((token) => {
   try { localStorage.setItem('synapse.token', token); } catch {}
+  // iPhone Chrome has no Web Speech API: the repeat phase must work on Whisper clips alone.
+  Object.defineProperty(window, 'SpeechRecognition', { value: undefined }); Object.defineProperty(window, 'webkitSpeechRecognition', { value: undefined });
   const fakeSynth = { getVoices: () => [], speak: (u) => setTimeout(() => u.onend && u.onend({}), 30), cancel() {}, speaking: false, onvoiceschanged: null, addEventListener() {}, removeEventListener() {} };
   Object.defineProperty(window, 'speechSynthesis', { value: fakeSynth });
   window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };

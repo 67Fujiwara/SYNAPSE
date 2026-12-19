@@ -18,7 +18,17 @@ import { useServerStt } from '@/features/conversation/useServerStt';
 
 const ROUND_SIZE = 10;
 const RELAX_KEY = 'synapse.instant.relaxed';
+const REPEATS_KEY = 'synapse.instant.repeats';
 const RELAX_SEC = 3;
+
+function readRepeats(): number {
+  try {
+    const n = Number(localStorage.getItem(REPEATS_KEY));
+    return n >= 1 && n <= 3 ? n : 3;
+  } catch {
+    return 3;
+  }
+}
 
 function readRelaxed(): boolean {
   try {
@@ -49,6 +59,15 @@ export function InstantPage() {
   const [note, setNote] = useState<string | null>(null);
   const [focus, setFocus] = useState('');
   const [relaxed, setRelaxedState] = useState(readRelaxed);
+  const [repeatTarget, setRepeatTargetState] = useState(readRepeats);
+  const setRepeatTarget = (n: number) => {
+    setRepeatTargetState(n);
+    try {
+      localStorage.setItem(REPEATS_KEY, String(n));
+    } catch {
+      /* ignore */
+    }
+  };
   const [open, setOpen] = useState<InstantLevel | null>(null);
 
   const setRelaxed = (v: boolean) => {
@@ -132,7 +151,7 @@ export function InstantPage() {
             <X />
           </button>
         </div>
-        <Drill key={round.items.map((i) => i.id).join(',')} items={round.items} spec={round.spec} extraSec={relaxed ? RELAX_SEC : 0} synth={synth} onAttempt={deck.attempt} onExit={() => setRound(null)} />
+        <Drill key={round.items.map((i) => i.id).join(',')} items={round.items} spec={round.spec} extraSec={relaxed ? RELAX_SEC : 0} repeatTarget={repeatTarget} synth={synth} onAttempt={deck.attempt} onExit={() => setRound(null)} />
       </div>
     );
   }
@@ -144,10 +163,22 @@ export function InstantPage() {
           <h1 className="font-display text-2xl font-semibold">{t('instant.title')}</h1>
           <p className="mt-1 text-sm text-ink-2">{t('instant.intro')}</p>
         </div>
-        <label className="flex items-center gap-2 text-sm text-ink-2">
-          <Switch checked={relaxed} onChange={setRelaxed} label={t('instant.relaxed')} />
-          {t('instant.relaxed', { sec: RELAX_SEC })}
-        </label>
+        <div className="flex flex-wrap items-center gap-4 text-sm text-ink-2">
+          <label className="flex items-center gap-2">
+            <Switch checked={relaxed} onChange={setRelaxed} label={t('instant.relaxed')} />
+            {t('instant.relaxed', { sec: RELAX_SEC })}
+          </label>
+          <label className="flex items-center gap-2">
+            {t('instant.repeatCount')}
+            <select value={repeatTarget} onChange={(e) => setRepeatTarget(Number(e.target.value))} className="h-8 w-16 py-0 text-sm" aria-label={t('instant.repeatCount')}>
+              {[1, 2, 3].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
 
       {deck.loading ? (

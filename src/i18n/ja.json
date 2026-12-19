@@ -327,7 +327,7 @@
   "instant.model": "お手本",
   "instant.youSaid": "あなた",
   "instant.alternatives": "他の言い方",
-  "instant.repeat": "お手本を 3 回リピート",
+  "instant.repeat": "お手本を {n} 回リピート",
   "instant.listen": "聞く",
   "instant.next": "次へ",
   "instant.finish": "終了",
@@ -361,5 +361,6 @@
   "settings.micSensitivity.low": "低（騒がしい場所）",
   "talk.noise.forcedPush": "マイクがノイズを拾い続けたので、この回は「タップして話す」に切り替えました。話すときにマイクをタップしてください。屋外では 設定 → マイク感度 を「低」にすると改善します。",
   "instant.repeat.ready": "マイク ON — どうぞ",
-  "instant.repeat.micOff": "マイクが止まっています — 「聞く」を押してから言ってください"
+  "instant.repeat.micOff": "マイクが止まっています — 「聞く」を押してから言ってください",
+  "instant.repeatCount": "リピート回数"
 }

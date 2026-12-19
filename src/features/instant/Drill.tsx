@@ -18,7 +18,6 @@ import type { AttemptInput } from './useInstantDeck';
 type Phase = 'cue' | 'speaking' | 'result' | 'done';
 /** What the mic is doing right now (shown under the cue and in the repeat box). */
 type MicStatus = 'idle' | 'speaking' | 'transcribing';
-const REPEAT_TARGET = 3;
 /** Grace given back when a noise burst ate the clock. */
 const NOISE_GRACE_SEC = 1.5;
 
@@ -41,6 +40,7 @@ export function Drill({
   items,
   spec,
   extraSec,
+  repeatTarget,
   synth,
   onAttempt,
   onExit,
@@ -49,6 +49,8 @@ export function Drill({
   spec: LevelSpec;
   /** Extra seconds added to the level's limit ("relaxed" switch). */
   extraSec: number;
+  /** How many clean repeats of the model answer move on to the next cue (1–3). */
+  repeatTarget: number;
   /** Created and unlocked by the page inside the tap that started the round (iOS). */
   synth: Synthesizer;
   onAttempt: (a: AttemptInput) => Promise<{ item: InstantItem; bonusXp: number }>;
@@ -69,6 +71,8 @@ export function Drill({
   const [timedOut, setTimedOut] = useState(false);
   const [repeats, setRepeats] = useState(0);
   const [repeatLog, setRepeatLog] = useState<RepeatEntry[]>([]);
+  /** Words heard so far in the current repeat (live engine only). */
+  const [repeatLive, setRepeatLive] = useState('');
   const [remaining, setRemaining] = useState(limitSec);
   const [listening, setListening] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -101,6 +105,19 @@ export function Drill({
     return r;
   }, [server, settings.silenceSec, settings.micSensitivity]);
 
+  /**
+   * Repeat phase on a PC: Chrome's own recognition hears words as they are spoken, so a repeat counts the
+   * moment the sentence is finished and several repeats in a row each count. Whisper (the server engine)
+   * only answers after a pause, which felt dead when echoing a line three times. Not on iPhone (no API).
+   */
+  const liveRec = useMemo(() => {
+    if (!server) return null;
+    const r = new WebSpeechRecognizer('en-US');
+    return r.supported ? r : null;
+  }, [server]);
+  const liveBuf = useRef('');
+  const liveTimer = useRef<number | null>(null);
+
   const setPhaseBoth = (p: Phase) => {
     phaseRef.current = p;
     setPhase(p);
@@ -122,16 +139,44 @@ export function Drill({
       playingRef.current = true;
       setPlaying(true);
       recognizer.setMuted(true);
+      liveRec?.stop(); // never let the playback count as a repeat
       try {
         await synth.speak(text, { rate: settings.rate, voice: settings.voice });
       } finally {
-        recognizer.setMuted(false);
-        recognizer.start(); // idempotent; belt and braces after the unmute
         playingRef.current = false;
         setPlaying(false);
+        if (liveRec && phaseRef.current === 'result') {
+          // Whisper stays muted for the repeat phase; the live engine takes over until Next.
+          liveBuf.current = '';
+          setRepeatLive('');
+          liveRec.setKeepAlive(true);
+          liveRec.start();
+        } else {
+          recognizer.setMuted(false);
+          recognizer.start(); // idempotent; belt and braces after the unmute
+        }
       }
     },
-    [recognizer, synth, settings.rate, settings.voice],
+    [recognizer, liveRec, synth, settings.rate, settings.voice],
+  );
+
+  /** One repeat heard (a final chunk): count it now if it already matches; otherwise wait for the rest. */
+  const takeRepeat = useCallback(
+    (final: string, immediate: boolean) => {
+      const have = repeatsRef.current;
+      if (have >= repeatTarget) return;
+      const text = (liveBuf.current + ' ' + final).trim();
+      const { count, best } = countRepeats(itemRef.current.answer, text, repeatTarget - have);
+      if (count > 0 || immediate) {
+        liveBuf.current = '';
+        setRepeatLog((l) => [...l, { text, score: best, count }]);
+        if (count > 0) {
+          repeatsRef.current = Math.min(repeatTarget, have + count);
+          setRepeats(repeatsRef.current);
+        }
+      } else liveBuf.current = text; // partial (Chrome splits one sentence into pieces): keep collecting
+    },
+    [repeatTarget],
   );
 
   /** Score what was heard (or a timeout), save it, and read the model answer once. */
@@ -208,17 +253,24 @@ export function Drill({
     t0.current = performance.now();
     cueAt.current = Date.now();
     armClock(limitSec);
+    liveRec?.stop();
+    liveBuf.current = '';
+    setRepeatLive('');
+    recognizer.setMuted(false);
     recognizer.start();
-  }, [armClock, limitSec, recognizer]);
+  }, [armClock, limitSec, recognizer, liveRec]);
 
   const next = useCallback(() => {
     if (phaseRef.current !== 'result') return;
     synth.cancel();
     // Whatever is being said right now belongs to this screen, not the next cue.
     recognizer.discardClip();
+    liveRec?.stop();
+    clearTimer(liveTimer);
     if (idx + 1 >= items.length) {
       clearTimers();
       recognizer.setKeepAlive(false);
+      liveRec?.release();
       recognizer.release();
       setPhaseBoth('done');
       return;
@@ -227,7 +279,7 @@ export function Drill({
     itemRef.current = items[n];
     setIdx(n);
     showCue();
-  }, [idx, items, recognizer, showCue, synth]);
+  }, [idx, items, recognizer, liveRec, showCue, synth]);
 
   const skip = () => {
     if (phaseRef.current === 'cue' || phaseRef.current === 'speaking') void finalize(heardRef.current, true);
@@ -295,29 +347,55 @@ export function Drill({
         }
       } else if (p === 'result') {
         if (playingRef.current) return; // our own playback (mic is muted, but be safe)
+        if (interim) setRepeatLive(interim);
         if (!final) return;
-        const { count, best } = countRepeats(itemRef.current.answer, final, REPEAT_TARGET - repeatsRef.current);
-        setRepeatLog((l) => [...l, { text: final, score: best, count }]);
-        if (count > 0) {
-          repeatsRef.current = Math.min(REPEAT_TARGET, repeatsRef.current + count);
-          setRepeats(repeatsRef.current);
-        }
+        setRepeatLive('');
+        takeRepeat(final, true); // Whisper gives whole clips: judge each one at once
       }
+    });
+    // Live engine for the repeat phase (PC): words appear as they are spoken; a repeat counts when complete.
+    liveRec?.onResult(({ final, interim }) => {
+      if (phaseRef.current !== 'result' || playingRef.current) return;
+      if (interim) {
+        setRepeatLive((liveBuf.current + ' ' + interim).trim());
+        setMic('speaking');
+      }
+      if (final) {
+        setRepeatLive('');
+        setMic('idle');
+        takeRepeat(final, false);
+        clearTimer(liveTimer);
+        // Nothing more for a while: whatever is left in the buffer was a miss. Log it so the learner sees why.
+        liveTimer.current = window.setTimeout(() => {
+          if (liveBuf.current) takeRepeat('', true);
+        }, 1_500);
+      }
+    });
+    liveRec?.onSpeechStart(() => {
+      if (phaseRef.current === 'result' && !playingRef.current) setMic('speaking');
+    });
+    liveRec?.onSpeechEnd(() => {
+      if (phaseRef.current === 'result') setMic('idle');
+    });
+    liveRec?.onStateChange((on) => {
+      if (phaseRef.current === 'result') setListening(on);
     });
     itemRef.current = items[0];
     showCue();
     return () => {
       clearTimers();
+      clearTimer(liveTimer);
+      liveRec?.release();
       recognizer.setKeepAlive(false);
       recognizer.release();
       synth.cancel();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recognizer]);
+  }, [recognizer, liveRec]);
 
-  // Three clean repeats -> move on by itself.
+  // Enough clean repeats -> move on by itself.
   useEffect(() => {
-    if (repeats < REPEAT_TARGET || phase !== 'result') return;
+    if (repeats < repeatTarget || phase !== 'result') return;
     const id = window.setTimeout(next, 900);
     return () => window.clearTimeout(id);
   }, [repeats, phase, next]);
@@ -497,9 +575,9 @@ export function Drill({
           {/* Repeat x3: what the mic hears is listed with its match. */}
           <div className="flex flex-col gap-2 rounded-lg border border-line px-3 py-2 text-sm">
             <div className="flex items-center justify-between">
-              <span className="text-ink-2">{t('instant.repeat')}</span>
+              <span className="text-ink-2">{t('instant.repeat', { n: repeatTarget })}</span>
               <span className="flex items-center gap-1.5">
-                {Array.from({ length: REPEAT_TARGET }).map((_, i) => (
+                {Array.from({ length: repeatTarget }).map((_, i) => (
                   <span key={i} className={cx('h-2.5 w-2.5 rounded-full', i < repeats ? 'bg-lime' : 'bg-surface-2')} />
                 ))}
               </span>
@@ -507,6 +585,7 @@ export function Drill({
             <div className="flex min-h-[20px] items-center justify-between gap-2 text-xs text-ink-3">
               {playing ? <span>{t('instant.playing')}</span> : micLine}
             </div>
+            {repeatLive && <p className="text-base text-accent" aria-live="polite">{repeatLive}</p>}
             {repeatLog.length > 0 && (
               <ul className="flex flex-col gap-1 text-sm">
                 {repeatLog.map((r, i) => (

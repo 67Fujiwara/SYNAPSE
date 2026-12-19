@@ -1,6 +1,6 @@
 # ブラウザ通しテスト（Playwright）
 
-`npm run dev`（または `wrangler dev -c wrangler.local.toml` + `vite`）を立てた状態で、`playwright-core` が入った場所から実行する。
+`npm run dev`（または `wrangler dev -c wrangler.local.toml` + `vite`）を立てた状態で、`playwright-core` が要る（`test/e2e/node_modules` にインストールするか、入っている場所へのシンボリックリンクを置く）。
 Chromium は `CHROME_PATH` か `PLAYWRIGHT_BROWSERS_PATH` から探す。`TOKEN` は `.dev.vars` の `APP_TOKEN`。
 
 ```
@@ -11,6 +11,7 @@ node test/e2e/conv_noise.mjs       /tmp/shots /tmp/bursts.wav $TOKEN   # 常時�
 node test/e2e/conv_push_server.mjs /tmp/shots /tmp/bursts.wav $TOKEN   # iPhone の本番経路: タップして話す + Whisper（偽マイク）
 node test/e2e/instant_server.mjs   /tmp/shots /tmp/bursts.wav $TOKEN   # 瞬間英作文: Whisper 経路（リピート自動進行・ノイズで時計が戻る・「次へ」の漏れ無し）
 node test/e2e/instant.mjs          /tmp/shots $TOKEN                   # 瞬間英作文: ブラウザ認識経路
+node test/e2e/instant_live.mjs     /tmp/shots /tmp/bursts.wav $TOKEN   # 瞬間英作文: PC のリピート（Whisper で答え → Chrome 認識で連続リピート）
 node test/e2e/karaoke.mjs          /tmp/shots $TOKEN                   # シャドーイングのカラオケ: 強調が音声（無音・間）に追従するか
 ```
 
