@@ -330,3 +330,16 @@
   "Could you say it again?" の「say it again」は除外、「next question」は通る）。テスト追加
 - 検証: `test/e2e/shadow_voice.mjs`（ブラウザ認識: 誤答 → retry で消えて聞き続ける → 採点 → try again で再挑戦 → next question で次の文 /
   サーバー認識: 開いた時点でコマンド待ちが動き、next question で次へ）。瞬間英作文の live と personas2 の shadowing も通過
+
+## 2026-12-19 — 会話（発話モード）にも「retry」「next question」
+
+- 会話では意味を変えた: **「retry」= 直前のやり取り（自分の発言と AI の返事）を取り消して言い直す**（`undoLast`: 表示の turns と
+  モデルに送る history の両方から消す）。文の途中で「retry」と言えば（ブラウザ認識で下書きが溜まっているとき）下書きだけ消す。
+  **「next question」= 別の質問を頼む**: 画面には出さない隠しメッセージ `SKIP_DIRECTIVE` をモデルに送る（turn にも保存にも語数にも入れない）
+- 会話用はコマンドの形を絞った（`CommandOptions.conversation`）: 「again」「one more time」「say it again」「next」単体は普通の会話なので
+  コマンドにしない。効くのは retry / try again / start over / redo / reset / take that back と next question / next one / skip / pass
+- `send()` を `sendText(text, hidden)` に分け、コマンド判定を先頭に置いた。確認の一言は `state.note` → `talk.note.*`。モード選択画面に案内を 1 行
+- 半二重なので AI が話している間は聞いていない。取り消したいときは返事が終わってから（または画面をタップして止めてから）言う
+- 検証: personas に `voice-commands` 場面（1 往復 → retry で 2 ターン消える・リクエスト無し → 途中 retry で下書きだけ消える →
+  next question で隠しメッセージが送られ別の質問が返る・user ターン増えず → 「could you say that again」は普通のターン → 保存は残したターンだけ）。
+  会話 14 場面すべて通過、iPhone の push 経路も通過

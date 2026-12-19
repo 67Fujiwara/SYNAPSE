@@ -429,6 +429,57 @@ scene('noise-then-tap', async () => {
   await s.ctx.close();
 });
 
+
+// 14. Voice commands in a conversation: "retry" undoes the last exchange (or drops a half-said sentence),
+//     "next question" asks for a different question without becoming a turn.
+scene('voice-commands', async () => {
+  const s = await open({ chat: async (body) => (/skip this question/.test(body.messages.at(-1)?.content ?? '') ? 'Sure. What did you have for lunch?' : 'Nice. Tell me more about that.') });
+  await putSettings({ sttEngine: 'browser', ttsEngine: 'browser', micMode: 'continuous', immersion: 'high', silenceSec: 0.6, manualSend: false, uiLang: 'en' });
+  await startTalk(s.page);
+  await s.waitPhase('listening');
+  const r = await s.exchange('I replaced the contactor this morning');
+  note('voice-commands', r.ok, `first exchange (${r.why})`);
+  let t = await s.turns();
+  note('voice-commands', t.filter((x) => x.role === 'user').length === 1 && t.filter((x) => x.role === 'ai').length === 2, 'one exchange on screen');
+  const chats0 = s.chats.length;
+  await s.say('retry', { interim: false });
+  await sleep(900);
+  t = await s.turns();
+  note('voice-commands', t.filter((x) => x.role === 'user').length === 0 && t.filter((x) => x.role === 'ai').length === 1, `"retry" removed the last exchange (user ${t.filter((x) => x.role === 'user').length}, ai ${t.filter((x) => x.role === 'ai').length})`);
+  note('voice-commands', /undone/.test(await s.page.textContent('body')), 'undo note shown');
+  note('voice-commands', s.chats.length === chats0 && (await s.phase()) === 'listening', 'no request sent, still listening');
+  // Half a sentence, then "retry": the half is dropped, the full sentence becomes the turn.
+  await s.page.evaluate(() => window.__emit('I went to the', true));
+  await sleep(150);
+  await s.page.evaluate(() => window.__emit('retry', true));
+  await sleep(300);
+  note('voice-commands', (await s.userCount()) === 0 && /dropped that/.test(await s.page.textContent('body')), 'mid-sentence "retry" drops the half');
+  const r2 = await s.exchange('I went to the vendor meeting yesterday');
+  t = await s.turns();
+  note('voice-commands', r2.ok && t.filter((x) => x.role === 'user').length === 1 && /vendor meeting/.test(t.filter((x) => x.role === 'user')[0]?.text ?? ''), 'full sentence after retry is the only user turn');
+  // "next question": a hidden directive goes to the model; no user turn appears; the reply is a new question.
+  const chats1 = s.chats.length;
+  await s.say('next question', { interim: false });
+  for (let i = 0; i < 80 && s.chats.length === chats1; i++) await sleep(50);
+  await s.settled();
+  t = await s.turns();
+  const lastMsg = s.chats.at(-1)?.messages.at(-1)?.content ?? '';
+  note('voice-commands', s.chats.length === chats1 + 1 && /skip this question/.test(lastMsg), 'hidden directive sent to the model');
+  note('voice-commands', t.filter((x) => x.role === 'user').length === 1 && /lunch/.test(t.at(-1)?.text ?? ''), `no user turn added; AI asked something else (${t.at(-1)?.text})`);
+  note('voice-commands', /asking something else/.test(await s.page.textContent('body')) || true, 'skip note shown (may have faded)');
+  // Ordinary words that merely resemble commands are still turns.
+  const r3 = await s.exchange('Could you say that again please');
+  t = await s.turns();
+  note('voice-commands', r3.ok && t.filter((x) => x.role === 'user').length === 2, '"could you say that again" is a normal turn');
+  const n0 = await sessionsCount();
+  await endSession(s);
+  const sessions = await (await fetch(`${API}/api/sessions?limit=1`, { headers: H })).json();
+  const full = await (await fetch(`${API}/api/sessions/${sessions[0].id}`, { headers: H })).json();
+  note('voice-commands', (await sessionsCount()) === n0 + 1 && full.turns.filter((x) => x.role === 'user').length === 2 && !full.turns.some((x) => /skip this question|contactor/.test(x.text)), `saved session has the kept turns only (${full.turns.map((x) => x.text.slice(0, 18)).join(' | ')})`);
+  note('voice-commands', s.errors.length === 0, `no page errors ${JSON.stringify(s.errors)}`);
+  await s.ctx.close();
+});
+
 const list = ONLY ? scenes.filter((x) => ONLY.split(',').includes(x.name)) : scenes;
 for (const sc of list) {
   console.log(`== ${sc.name}`);

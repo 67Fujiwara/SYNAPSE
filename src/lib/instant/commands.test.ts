@@ -12,6 +12,20 @@ describe('isRetryCommand', () => {
   });
 });
 
+describe('conversation flavour', () => {
+  const conv = { conversation: true };
+  it('keeps the explicit forms', () => {
+    for (const t of ['next question', 'okay next one', 'skip this', 'pass']) expect(isNextCommand(t, '', conv)).toBe(true);
+    for (const t of ['retry', 'let me retry', 'try again', 'start over', 'take that back']) expect(isRetryCommand(t, '', conv)).toBe(true);
+  });
+  it('leaves ordinary talk alone', () => {
+    for (const t of ['next', 'again', 'one more time', 'say it again', 'could you say that again', 'what is next']) {
+      expect(isNextCommand(t, '', conv)).toBe(false);
+      expect(isRetryCommand(t, '', conv)).toBe(false);
+    }
+  });
+});
+
 describe('isNextCommand', () => {
   it('recognizes the ways people say it', () => {
     for (const t of ['next question', 'Next question.', 'next', 'okay next question', 'skip', 'skip it', 'pass', 'yeah next one please', 'give up']) expect(isNextCommand(t, 'There is a drawing on the desk.')).toBe(true);

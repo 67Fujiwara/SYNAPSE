@@ -365,5 +365,9 @@
   "instant.repeatCount": "リピート回数",
   "instant.voiceNext": "詰まったら「next question」で次へ、「retry」で言い直しです。",
   "instant.retry.ok": "OK、もう一度どうぞ。",
-  "shadow.voiceHint": "声で操作: 「retry」で言い直し、「next question」で次へ。"
+  "shadow.voiceHint": "声で操作: 「retry」で言い直し、「next question」で次へ。",
+  "talk.note.undo": "OK、直前のやり取りを取り消しました。もう一度どうぞ。",
+  "talk.note.retry": "OK、今の発言を消しました。もう一度どうぞ。",
+  "talk.note.skip": "OK、別の質問にします。",
+  "talk.voiceHint": "声で操作: 「retry」で直前の発言を取り消し、「next question」で別の質問へ。"
 }

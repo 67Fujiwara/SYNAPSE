@@ -174,6 +174,7 @@ export function TalkPage() {
         </div>
         {!conv.supported && <Card className="mb-4 border-warn/40 text-sm text-warn">{engine === 'server' ? t('talk.unsupportedServer') : t('talk.unsupported')}</Card>}
         {engine === 'server' && conv.supported && <p className="mb-3 text-xs text-ink-3">{t('talk.engineServer')}</p>}
+        {conv.supported && <p className="mb-3 text-xs text-ink-3">{t('talk.voiceHint')}</p>}
         {!getToken() && (
           <Card className="mb-4 flex items-center justify-between border-accent/40 text-sm">
             <span className="text-ink-2">{t('talk.noToken')}</span>
@@ -280,6 +281,7 @@ export function TalkPage() {
 
       {errorText && <div className="mx-auto mb-2 max-w-3xl px-5 text-center text-sm text-danger">{errorText}</div>}
       {state.forcedPush && live && <div className="mx-auto mb-2 max-w-3xl px-5 text-center text-sm text-warn">{t('talk.noise.forcedPush')}</div>}
+      {state.note && <div className="mx-auto mb-2 max-w-3xl px-5 text-center text-sm text-accent">{t(`talk.note.${state.note}`)}</div>}
 
       <div className="mx-auto w-full max-w-3xl px-5 pb-6" style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom))' }}>
         {push && (

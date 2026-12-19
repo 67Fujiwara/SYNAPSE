@@ -8,6 +8,7 @@ import { makeSynthesizer } from '@/lib/speech/factory';
 import { SentenceChunker } from '@/lib/speech/sentences';
 import { computeMetrics, computeXp } from '@/lib/metrics';
 import { uuid } from '@/lib/util';
+import { isNextCommand, isRetryCommand } from '@/lib/instant/commands';
 
 /**
  * idle      session not started
@@ -60,6 +61,8 @@ export interface ConversationState {
   error: string | null;
   /** Set when noise kept the conversation going by itself: the session fell back to tap-to-talk. */
   forcedPush: boolean;
+  /** Short confirmation of a voice command ("OK, that one is undone"). */
+  note: string | null;
   listening: boolean;
   /** Server engine: clip uploaded, waiting for the transcript. */
   transcribing: boolean;
@@ -75,10 +78,18 @@ export interface ConversationState {
 const STUCK_RE = /^(\s*(um+|uh+|er+|hmm+|ah+|eh+|えーと|あの|その)[,.\s]*)+$/i;
 
 const NOISE_STREAK = 3;
+const CONV = { conversation: true } as const;
+/** Note keys shown by the page (translated there). */
+export const NOTE_UNDO = 'undo';
+export const NOTE_RETRY = 'retry';
+export const NOTE_SKIP = 'skip';
+/** Hidden user message that asks for a different question when the learner says "next question". */
+const SKIP_DIRECTIVE = "[The learner asked to skip this question. Don't answer it or comment on skipping; ask a different, unrelated question in one or two sentences.]";
 
 const INITIAL: ConversationState = {
   phase: 'idle',
   forcedPush: false,
+  note: null,
   turns: [],
   interim: '',
   draft: '',
@@ -137,6 +148,29 @@ export function useConversation(cfg: ConversationConfig) {
   const weakStreak = useRef(0);
   const forcedPush = useRef(false);
   const micMode = () => (forcedPush.current ? 'push' : cfgRef.current.micMode);
+  const noteTimer = useRef<number | null>(null);
+  const flash = (note: string) => {
+    setState((s) => ({ ...s, note }));
+    if (noteTimer.current) window.clearTimeout(noteTimer.current);
+    noteTimer.current = window.setTimeout(() => setState((s) => ({ ...s, note: null })), 2500);
+  };
+  /** "retry" with nothing pending: drop the last exchange (the learner's turn and the reply) so it can be said again. */
+  const undoLast = () => {
+    const turns = turnsRef.current;
+    let i = turns.length - 1;
+    while (i >= 0 && turns[i].role !== 'user') i--;
+    if (i < 0) return false;
+    const removed = turns.splice(i);
+    turnsRef.current = turns;
+    const h = history.current;
+    let j = h.length - 1;
+    while (j >= 0 && h[j].role !== 'user') j--;
+    if (j >= 0) history.current = h.slice(0, j);
+    const words = removed.filter((t) => t.role === 'user').reduce((a, t) => a + t.text.split(/\s+/).filter(Boolean).length, 0);
+    lastAiEnd.current = null;
+    setState((s) => ({ ...s, turns: [...turnsRef.current], words: Math.max(0, s.words - words) }));
+    return true;
+  };
 
   const setPhase = (p: Phase) => {
     phaseRef.current = p;
@@ -187,9 +221,9 @@ export function useConversation(cfg: ConversationConfig) {
   };
 
   // ---- send the user's draft to the AI -------------------------------------
-  const send = useCallback(async () => {
+  const sendText = useCallback(async (raw: string, hidden = false) => {
     clearSilence();
-    const text = draftRef.current.trim();
+    const text = raw.trim();
     if (!text || phase() !== 'listening') return;
     draftRef.current = '';
     const startedAt = draftStart.current ?? new Date().toISOString();
@@ -198,31 +232,47 @@ export function useConversation(cfg: ConversationConfig) {
     // A fresh turn clears the previous one's error (a failed reply, a recognition hiccup).
     setState((s) => ({ ...s, draft: '', interim: '', transcribing: false, error: null }));
 
-    const userTurn: DisplayTurn = { id: uuid(), role: 'user', text, startedAt, endedAt };
-    turnsRef.current.push(userTurn);
-    history.current.push({ role: 'user', content: text });
-    pushTurns();
-    const clip = pendingClip.current;
-    pendingClip.current = null;
-    if (clip && cfgRef.current.saveRecordings) {
-      const sec = Math.max(0, (Date.parse(endedAt) - Date.parse(startedAt)) / 1000);
-      void api.uploadRecording(clip.blob, userTurn.id, sessionId.current, Math.round(sec * 10) / 10).catch(() => {});
-    }
-    const n = text.split(/\s+/).filter(Boolean).length;
-    setState((s) => ({ ...s, words: s.words + n }));
-    // Noise safety net: an always-on mic that keeps "hearing" one or two words is picking up the street,
-    // not the learner. After three in a row, stop listening by itself and wait for a tap.
-    weakStreak.current = n <= 2 ? weakStreak.current + 1 : 0;
-    if (weakStreak.current >= NOISE_STREAK && micMode() === 'continuous') {
-      forcedPush.current = true;
-      setState((s) => ({ ...s, forcedPush: true }));
+    if (!hidden) {
+      // Voice commands are not turns.
+      if (isRetryCommand(text, '', CONV)) {
+        pendingClip.current = null;
+        flash(undoLast() ? NOTE_UNDO : NOTE_RETRY);
+        return;
+      }
+      if (isNextCommand(text, '', CONV)) {
+        pendingClip.current = null;
+        flash(NOTE_SKIP);
+        return sendText(SKIP_DIRECTIVE, true);
+      }
     }
 
-    // Learner is stuck on fillers: nudge locally, no round-trip.
-    if (STUCK_RE.test(text)) {
-      await speakAi("Keep going — you can say it simply. What's the main thing?");
-      return;
+    if (!hidden) {
+      const userTurn: DisplayTurn = { id: uuid(), role: 'user', text, startedAt, endedAt };
+      turnsRef.current.push(userTurn);
+      pushTurns();
+      const clip = pendingClip.current;
+      pendingClip.current = null;
+      if (clip && cfgRef.current.saveRecordings) {
+        const sec = Math.max(0, (Date.parse(endedAt) - Date.parse(startedAt)) / 1000);
+        void api.uploadRecording(clip.blob, userTurn.id, sessionId.current, Math.round(sec * 10) / 10).catch(() => {});
+      }
+      const n = text.split(/\s+/).filter(Boolean).length;
+      setState((s) => ({ ...s, words: s.words + n }));
+      // Noise safety net: an always-on mic that keeps "hearing" one or two words is picking up the street,
+      // not the learner. After three in a row, stop listening by itself and wait for a tap.
+      weakStreak.current = n <= 2 ? weakStreak.current + 1 : 0;
+      if (weakStreak.current >= NOISE_STREAK && micMode() === 'continuous') {
+        forcedPush.current = true;
+        setState((s) => ({ ...s, forcedPush: true }));
+      }
+
+      // Learner is stuck on fillers: nudge locally, no round-trip.
+      if (STUCK_RE.test(text)) {
+        await speakAi("Keep going — you can say it simply. What's the main thing?");
+        return;
+      }
     }
+    history.current.push({ role: 'user', content: text });
 
     recognizer.stop(); // half-duplex: mic off while AI talks
     setPhase('thinking');
@@ -282,6 +332,8 @@ export function useConversation(cfg: ConversationConfig) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recognizer]);
+  /** Send whatever the learner has said so far. */
+  const send = useCallback(() => sendText(draftRef.current), [sendText]);
 
   const speakAi = async (text: string) => {
     recognizer.stop();
@@ -312,6 +364,15 @@ export function useConversation(cfg: ConversationConfig) {
           recognizer.stop();
           setPhase('ready');
         }
+        return;
+      }
+      if (final && draftRef.current && isRetryCommand(final, '', CONV)) {
+        // "retry" mid-sentence: drop what was said so far and keep listening.
+        clearSilence();
+        draftRef.current = '';
+        draftStart.current = null;
+        setState((s) => ({ ...s, draft: '', interim: '', transcribing: false }));
+        flash(NOTE_RETRY);
         return;
       }
       if (final) {
@@ -373,6 +434,7 @@ export function useConversation(cfg: ConversationConfig) {
     return () => {
       recognizer.release();
       synth.cancel();
+      if (noteTimer.current) window.clearTimeout(noteTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recognizer, synth]);

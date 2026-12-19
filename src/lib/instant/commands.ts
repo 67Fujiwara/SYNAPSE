@@ -23,19 +23,26 @@ function partOfAnswer(words: string[], answer: string): boolean {
   return false;
 }
 
+export interface CommandOptions {
+  /** In a free conversation "again", "one more time" or a bare "next" are ordinary talk; only the explicit forms count. */
+  conversation?: boolean;
+}
+const NEXT_CONV = /^(?:(?:ok|okay|yeah|yes|alright|um|uh)\s+)*(?:next\s+(?:question|one|topic)|skip(?:\s+(?:it|this|that|this\s+one))?|pass)(?:\s+please)?$/;
+const RETRY_CONV = /^(?:(?:ok|okay|yeah|yes|um|uh|sorry|wait)\s+)*(?:(?:let\s+me\s+|can\s+i\s+|i\s+want\s+to\s+|i'll\s+)?(?:retry|try\s+again|start\s+over|do\s+over|redo|reset|take\s+that\s+back))(?:\s+please)?$/;
+
 const RETRY = /^(?:(?:ok|okay|yeah|yes|um|uh|sorry|wait)\s+)*(?:(?:let\s+me\s+|can\s+i\s+|i\s+want\s+to\s+|i'll\s+)?(?:retry|try\s+again|start\s+over|do\s+over|redo|say\s+(?:it|that)\s+again|one\s+more\s+time|again|reset))(?:\s+please)?$/;
 
 /** True when `text` asks to wipe the current attempt and say it again. Same guards as isNextCommand. */
-export function isRetryCommand(text: string, answer = ''): boolean {
+export function isRetryCommand(text: string, answer = '', opts: CommandOptions = {}): boolean {
   const words = normalize(text);
   if (words.length === 0 || words.length > 6) return false;
-  if (!RETRY.test(words.join(' '))) return false;
+  if (!(opts.conversation ? RETRY_CONV : RETRY).test(words.join(' '))) return false;
   return !partOfAnswer(words, answer);
 }
 
-export function isNextCommand(text: string, answer = ''): boolean {
+export function isNextCommand(text: string, answer = '', opts: CommandOptions = {}): boolean {
   const words = normalize(text);
   if (words.length === 0 || words.length > 5) return false;
-  if (!NEXT.test(words.join(' '))) return false;
+  if (!(opts.conversation ? NEXT_CONV : NEXT).test(words.join(' '))) return false;
   return !partOfAnswer(words, answer);
 }
