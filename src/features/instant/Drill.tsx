@@ -11,6 +11,7 @@ import { ServerRecognizer, VAD_PRESETS } from '@/lib/speech/server-recognizer';
 import type { Recognizer, Synthesizer } from '@/lib/speech/types';
 import { scoreAnswer, type ScoreResult } from '@/lib/instant/score';
 import { countRepeats } from '@/lib/instant/repeat';
+import { isNextCommand } from '@/lib/instant/commands';
 import { cx } from '@/lib/util';
 import { isIOS } from '@/lib/speech/platform';
 import type { AttemptInput } from './useInstantDeck';
@@ -268,6 +269,7 @@ export function Drill({
     }
   }, [armClock, limitSec, recognizer, liveRec]);
 
+  const nextRef = useRef<() => void>(() => {});
   const next = useCallback(() => {
     if (phaseRef.current !== 'result') return;
     synth.cancel();
@@ -288,6 +290,8 @@ export function Drill({
     setIdx(n);
     showCue();
   }, [idx, items, recognizer, liveRec, showCue, synth]);
+
+  nextRef.current = next;
 
   const skip = () => {
     if (phaseRef.current === 'cue' || phaseRef.current === 'speaking') void finalize(heardRef.current, true);
@@ -345,6 +349,11 @@ export function Drill({
       if (p === 'cue' || p === 'speaking') {
         if (!speechAt.current && (final || interim)) markSpeechStart();
         clearTimer(noiseTimer);
+        if (final && isNextCommand(final, itemRef.current.answer)) {
+          clearTimer(finishTimer);
+          void finalize('', true); // said "skip": counts as a pass on this one
+          return;
+        }
         if (final) {
           heardRef.current = (heardRef.current + ' ' + final).trim();
           setHeard(heardRef.current);
@@ -361,12 +370,19 @@ export function Drill({
         if (interim) setRepeatLive(interim);
         if (!final) return;
         setRepeatLive('');
+        if (isNextCommand(final, itemRef.current.answer)) return nextRef.current(); // "next question" -> move on
         takeRepeat(final, true); // Whisper gives whole clips: judge each one at once
       }
     });
     // Live engine for the repeat phase (PC): words appear as they are spoken; a repeat counts when complete.
     liveRec?.onResult(({ final, interim }) => {
       const p = phaseRef.current;
+      if (final && isNextCommand(final, itemRef.current.answer)) {
+        // "next question" / "skip": move on, whatever phase we are in.
+        if (p === 'result') nextRef.current();
+        else if (p === 'cue' || p === 'speaking') void finalize('', true);
+        return;
+      }
       if (p === 'cue' || p === 'speaking') {
         // Live words under the cue. The clock stops at the first word Chrome hears (earlier than Whisper's VAD).
         if (!speechAt.current && (final || interim)) markSpeechStart();
@@ -606,6 +622,7 @@ export function Drill({
               {playing ? <span>{t('instant.playing')}</span> : micLine}
             </div>
             {repeatLive && <p className="text-base text-accent" aria-live="polite">{repeatLive}</p>}
+            {repeatLog.length >= 2 && repeats < repeatTarget && <p className="text-xs text-ink-3">{t('instant.voiceNext')}</p>}
             {repeatLog.length > 0 && (
               <ul className="flex flex-col gap-1 text-sm">
                 {repeatLog.map((r, i) => (

@@ -362,5 +362,6 @@
   "talk.noise.forcedPush": "マイクがノイズを拾い続けたので、この回は「タップして話す」に切り替えました。話すときにマイクをタップしてください。屋外では 設定 → マイク感度 を「低」にすると改善します。",
   "instant.repeat.ready": "マイク ON — どうぞ",
   "instant.repeat.micOff": "マイクが止まっています — 「聞く」を押してから言ってください",
-  "instant.repeatCount": "リピート回数"
+  "instant.repeatCount": "リピート回数",
+  "instant.voiceNext": "詰まったら「next question」と言えば次へ進みます。"
 }

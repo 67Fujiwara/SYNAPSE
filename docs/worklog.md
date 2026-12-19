@@ -283,3 +283,12 @@
   （ノイズ扱いになった）ときだけ、Chrome が聞いた文（2 語以上）を答えとして採点する（`onClip` の空の分岐）
 - 検証: `instant_live.mjs` に 2 つ追加: お題の下に interim が出る / Whisper が空のときに Chrome の文で 100% になる。iPhone 相当と
   ブラウザ認識の経路も通る
+
+## 2026-12-19 — 「next question」と言ったら次へ（音声コマンド）
+
+- 要望: 何度言ってもリピートがクリアできないとき、「ネクストクエスチョン」と言えば次に移ってほしい
+- 対策 `src/lib/instant/commands.ts`（`isNextCommand`、テスト付き）: 5 語以内で `next (question|one|please)` / `skip (it|this)` / `pass` / `give up`
+  （先頭の okay / yeah などは無視）。お手本に next / skip / pass が含まれる文（"What's next?"）では発火しない。
+  リピート中なら `next()`、答えている最中なら時間切れ扱いで結果へ。Chrome の認識と Whisper の両方の final で見る
+- リピート欄に 2 回以上失敗したら「詰まったら「next question」と言えば次へ進みます」を出す
+- 検証: `instant_live.mjs` に「next question → 3/10」「skip → Time's up」を追加。3 経路とも通過

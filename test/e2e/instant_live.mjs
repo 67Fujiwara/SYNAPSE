@@ -92,6 +92,16 @@ await page.waitForSelector('text=Repeat the model answer', { timeout: 15000 });
 const body2 = await page.textContent('body');
 console.log('Whisper empty -> live transcript used as the answer:', body2.includes('You said: ' + ans2) || body2.includes(ans2), '| score', body2.match(/(\d+)%/)?.[0], '| uploads after cue 2 started', uploads);
 whisperDeaf = false;
+// Voice command: "next question" in the repeat phase moves on; "skip" while answering ends the cue.
+await page.waitForTimeout(400);
+await page.evaluate(() => window.__emit('next question', true));
+await page.waitForTimeout(600);
+console.log('"next question" -> 3/10:', /3 \/ 10/.test(await page.textContent('body')));
+await page.waitForTimeout(500);
+await page.evaluate(() => window.__emit('skip', true));
+await page.waitForTimeout(600);
+const b3 = await page.textContent('body');
+console.log('"skip" while answering -> result (time\'s up):', /Time's up/.test(b3) && /Repeat the model answer/.test(b3));
 await page.screenshot({ path: `${OUT}/80-live-repeat.png`, fullPage: true });
 console.log('errors:', errors);
 await fetch('http://127.0.0.1:8787/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ ttsEngine: 'server' }) });
