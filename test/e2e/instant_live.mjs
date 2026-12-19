@@ -48,51 +48,63 @@ await page.goto('http://127.0.0.1:5173/instant');
 await page.waitForTimeout(1000);
 await page.selectOption('select[aria-label="Repeats"]', '3');
 if (byCue.size === 0) { await page.locator('button:has-text("Drills")').first().click(); await page.locator('button:has-text("Add starter set")').click(); await page.waitForSelector('text=/Added 10 drills|Nothing new/'); await loadItems(); }
+const cueText = async () => (await page.textContent('.font-display.text-2xl.font-medium')).trim();
+const answerFor = (cue) => (byCue.get(cue) ?? 'I have two meetings today').replace(/\.$/, '');
+const inResult = async () => /Repeat the model answer/.test(await page.textContent('body'));
+const untilResult = async (ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await inResult()) return Date.now() - t0; await sleep(40); } return -1; };
+
+// ---- Cue 1: Whisper deaf throughout. Wrong sentence -> "retry" wipes it -> right sentence judged at once from Chrome's text.
+whisperDeaf = true;
 await page.locator('button:has-text("Start")').first().click();
 await page.waitForSelector('text=Japanese → English');
-// Answer phase: Chrome's words show under the cue while Whisper is still working.
 await page.waitForTimeout(700);
-await page.evaluate(() => window.__emit('I worked', false));
-await page.waitForTimeout(200);
-const liveUnderCue = (await page.locator('.card p.text-lg').first().textContent().catch(() => '')) ?? '';
-console.log('live words under the cue while answering:', /I worked/.test(liveUnderCue), `(${liveUnderCue.trim()})`);
-await page.waitForSelector('text=Repeat the model answer', { timeout: 15000 });
-const cue = (await page.textContent('.font-display.text-2xl.font-medium')).trim();
-const ans = (byCue.get(cue) ?? '').replace(/\.$/, '');
-await page.waitForTimeout(600);
-const u0 = uploads;
-const liveOn = await page.evaluate(() => Boolean(window.__rec && window.__rec.__on));
-console.log('result shown | live recognizer running in the repeat phase:', liveOn, '| cue:', cue, '->', ans);
-// Live words while speaking.
-await page.evaluate((a) => window.__emit(a.split(' ').slice(0, 2).join(' '), false), ans);
+const cue1 = await cueText();
+const ans1 = answerFor(cue1);
+await page.evaluate(() => window.__emit('I like', false));
 await page.waitForTimeout(150);
-console.log('interim words shown live:', (await page.textContent('body')).includes(ans.split(' ').slice(0, 2).join(' ')));
-// One sentence split into two finals (Chrome does this) -> still one repeat.
-const w = ans.split(' ');
+const liveUnderCue = (await page.locator('.card p.text-lg').first().textContent().catch(() => '')) ?? '';
+console.log('live words under the cue while answering:', /I like/.test(liveUnderCue), `(${liveUnderCue.trim()})`);
+await page.evaluate(() => window.__emit('I like coffee a lot', true));
+await page.waitForTimeout(400);
+const shownWrong = (await page.locator('.card p.text-lg').first().textContent().catch(() => '')) ?? '';
+await page.evaluate(() => window.__emit('retry', true));
+await page.waitForTimeout(300);
+const afterRetry = await page.locator('.card p.text-lg').count();
+const noteShown = /say it again/i.test(await page.textContent('body'));
+console.log('"retry" wipes the attempt:', /coffee a lot/.test(shownWrong) && afterRetry === 0 && !(await inResult()), '| confirmation shown:', noteShown);
+const tSay = Date.now();
+await page.evaluate((a) => window.__emit(a, true), ans1);
+const dt = await untilResult(3000);
+const b1 = await page.textContent('body');
+console.log('right sentence after retry -> result at once (no Whisper wait):', dt >= 0 && dt < 900, `(${dt} ms)`, '| score', b1.match(/(\d+)%/)?.[0], '| cue:', cue1, '->', ans1);
+await page.waitForTimeout(600);
+const liveOn = await page.evaluate(() => Boolean(window.__rec && window.__rec.__on));
+console.log('live recognizer running in the repeat phase:', liveOn);
+
+// ---- Repeat phase: live words, split sentence counts once, several in a row count, auto-advance.
+const w = ans1.split(' ');
+await page.evaluate((a) => window.__emit(a.split(' ').slice(0, 2).join(' '), false), ans1);
+await page.waitForTimeout(150);
+console.log('interim words shown live:', (await page.textContent('body')).includes(w.slice(0, 2).join(' ')));
 await page.evaluate((a) => window.__emit(a, true), w.slice(0, 2).join(' '));
 await page.waitForTimeout(100);
 await page.evaluate((a) => window.__emit(a, true), w.slice(2).join(' '));
 await page.waitForTimeout(300);
 const dots1 = await page.locator('span.bg-lime.h-2\\.5').count();
 console.log('split sentence counted once:', dots1 === 1, `(dots ${dots1})`);
-// Two more said straight after each other, in one final.
-await page.evaluate((a) => window.__emit(a + '. ' + a, true), ans);
+await page.evaluate((a) => window.__emit(a + '. ' + a, true), ans1);
 await page.waitForTimeout(1500);
-const body = await page.textContent('body');
-console.log('three in a row -> auto-advanced to 2/10:', /2 \/ 10/.test(body), '| Whisper uploads during the repeat phase:', uploads - u0);
-// Cue 2: Whisper hears nothing this time; the sentence Chrome heard becomes the answer.
+console.log('three in a row -> auto-advanced to 2/10:', /2 \/ 10/.test(await page.textContent('body')));
+
+// ---- Cue 2: Whisper deaf, Chrome hears a WRONG sentence -> judged on it after the bounded wait (not stuck).
 await page.waitForTimeout(500);
-whisperDeaf = true;
-const cue2 = (await page.textContent('.font-display.text-2xl.font-medium')).trim();
-const ans2 = (byCue.get(cue2) ?? 'I have two meetings today').replace(/\.$/, '');
-await page.evaluate((a) => window.__emit(a.split(' ').slice(0, 2).join(' '), false), ans2);
-await page.waitForTimeout(150);
-await page.evaluate((a) => window.__emit(a, true), ans2);
-await page.waitForSelector('text=Repeat the model answer', { timeout: 15000 });
-const body2 = await page.textContent('body');
-console.log('Whisper empty -> live transcript used as the answer:', body2.includes('You said: ' + ans2) || body2.includes(ans2), '| score', body2.match(/(\d+)%/)?.[0], '| uploads after cue 2 started', uploads);
+await page.evaluate(() => window.__emit('this is the wrong sentence entirely', true));
+const dt2 = await untilResult(5000);
+const b2 = await page.textContent('body');
+console.log('wrong sentence, Whisper silent -> judged after the bounded wait:', dt2 > 1500 && dt2 < 4000, `(${dt2} ms)`, '| passed?', !/\b(7[0-9]|8[0-9]|9[0-9]|100)%/.test(b2.match(/(\d+)%/)?.[0] ?? '0%'));
+
+// ---- Voice commands: "next question" in the repeat phase; "skip" while answering.
 whisperDeaf = false;
-// Voice command: "next question" in the repeat phase moves on; "skip" while answering ends the cue.
 await page.waitForTimeout(400);
 await page.evaluate(() => window.__emit('next question', true));
 await page.waitForTimeout(600);
@@ -102,6 +114,11 @@ await page.evaluate(() => window.__emit('skip', true));
 await page.waitForTimeout(600);
 const b3 = await page.textContent('body');
 console.log('"skip" while answering -> result (time\'s up):', /Time's up/.test(b3) && /Repeat the model answer/.test(b3));
+// ---- Cue 4: Whisper answers normally (fake mic burst) while Chrome heard nothing -> still works.
+await page.evaluate(() => window.__emit('next question', true));
+await page.waitForTimeout(400);
+const dt4 = await untilResult(15000);
+console.log('Whisper-only answer still judged (Chrome silent):', dt4 >= 0, `(${dt4} ms)`, '| uploads', uploads);
 await page.screenshot({ path: `${OUT}/80-live-repeat.png`, fullPage: true });
 console.log('errors:', errors);
 await fetch('http://127.0.0.1:8787/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ ttsEngine: 'server' }) });

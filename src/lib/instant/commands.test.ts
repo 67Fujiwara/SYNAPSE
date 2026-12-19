@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { isNextCommand } from './commands';
+import { isNextCommand, isRetryCommand } from './commands';
+
+describe('isRetryCommand', () => {
+  it('recognizes retry phrasings', () => {
+    for (const t of ['retry', 'Let me retry.', 'try again', 'okay one more time', 'start over', 'again', 'sorry, again please', 'reset']) expect(isRetryCommand(t, 'Can I get another coffee?')).toBe(true);
+  });
+  it('ignores attempts, and the command word when the answer has it', () => {
+    for (const t of ['can I get another coffee', 'I tried again yesterday and it worked']) expect(isRetryCommand(t, 'Can I get another coffee?')).toBe(false);
+    expect(isRetryCommand('say it again', 'Could you say it again?')).toBe(false);
+    expect(isNextCommand('say it again', 'Could you say it again?')).toBe(false);
+  });
+});
 
 describe('isNextCommand', () => {
   it('recognizes the ways people say it', () => {

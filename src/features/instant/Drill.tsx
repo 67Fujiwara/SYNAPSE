@@ -11,7 +11,7 @@ import { ServerRecognizer, VAD_PRESETS } from '@/lib/speech/server-recognizer';
 import type { Recognizer, Synthesizer } from '@/lib/speech/types';
 import { scoreAnswer, type ScoreResult } from '@/lib/instant/score';
 import { countRepeats } from '@/lib/instant/repeat';
-import { isNextCommand } from '@/lib/instant/commands';
+import { isNextCommand, isRetryCommand } from '@/lib/instant/commands';
 import { cx } from '@/lib/util';
 import { isIOS } from '@/lib/speech/platform';
 import type { AttemptInput } from './useInstantDeck';
@@ -21,6 +21,8 @@ type Phase = 'cue' | 'speaking' | 'result' | 'done';
 type MicStatus = 'idle' | 'speaking' | 'transcribing';
 /** Grace given back when a noise burst ate the clock. */
 const NOISE_GRACE_SEC = 1.5;
+/** PC: how long to wait for Whisper after Chrome heard a (non-passing) sentence before judging on Chrome's text. */
+const LIVE_WAIT_MS = 2500;
 
 export interface RoundEntry {
   item: InstantItem;
@@ -78,6 +80,8 @@ export function Drill({
   const [listening, setListening] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Short confirmation under the cue ("OK, say it again"). */
+  const [note, setNote] = useState<string | null>(null);
   const [log, setLog] = useState<RoundEntry[]>([]);
   const [xp, setXp] = useState(0);
 
@@ -99,7 +103,8 @@ export function Drill({
 
   const recognizer: Recognizer = useMemo(() => {
     if (!server) return new WebSpeechRecognizer('en-US');
-    const r = new ServerRecognizer(Math.round(Math.max(0.8, settings.silenceSec) * 1000));
+    // One sentence per clip: a short silence ends it (capped at 1 s however the conversation is tuned).
+    const r = new ServerRecognizer(Math.round(Math.min(1.0, Math.max(0.7, settings.silenceSec)) * 1000));
     // The user's sensitivity preset, but never looser than the drill's own floor: a false start costs the clock.
     const p = VAD_PRESETS[settings.micSensitivity];
     r.setVad({ ...p, minThreshold: Math.max(0.03, p.minThreshold), startFrames: Math.max(6, p.startFrames) });
@@ -118,6 +123,9 @@ export function Drill({
   }, [server]);
   const liveBuf = useRef('');
   const liveTimer = useRef<number | null>(null);
+  /** PC answer phase: Chrome's sentence is in, Whisper's is not yet — judge on Chrome's after LIVE_WAIT_MS. */
+  const liveWait = useRef<number | null>(null);
+  const noteTimer = useRef<number | null>(null);
   /** Answer phase on a PC: what Chrome heard so far (shown live; used as the answer if Whisper comes back empty). */
   const liveHeard = useRef('');
 
@@ -133,7 +141,21 @@ export function Drill({
     clearTimer(finishTimer);
     clearTimer(limitTimer);
     clearTimer(noiseTimer);
+    clearTimer(liveWait);
     clearTimer(tick, true);
+  };
+  const flash = (text: string) => {
+    setNote(text);
+    clearTimer(noteTimer);
+    noteTimer.current = window.setTimeout(() => setNote(null), 1800);
+  };
+  /** Whisper's text and Chrome's text are both transcripts of the same words: judge on whichever matches better. */
+  const bestHeard = () => {
+    const w = heardRef.current.trim();
+    const l = liveHeard.current.trim();
+    if (!l) return w;
+    if (!w) return l;
+    return scoreAnswer(itemRef.current, w).score >= scoreAnswer(itemRef.current, l).score ? w : l;
   };
 
   /** Mute the mic while the model answer plays so the playback is never transcribed. */
@@ -181,6 +203,28 @@ export function Drill({
     },
     [repeatTarget],
   );
+
+  /** "Retry": wipe what was heard so far (and the clip Whisper is recording) and listen afresh. */
+  const resetAnswer = useCallback(() => {
+    const p = phaseRef.current;
+    if (p === 'cue' || p === 'speaking') {
+      heardRef.current = '';
+      liveHeard.current = '';
+      setHeard('');
+      clearTimer(finishTimer);
+      clearTimer(liveWait);
+      recognizer.discardClip();
+      setMic('idle');
+    } else if (p === 'result') {
+      liveBuf.current = '';
+      setRepeatLive('');
+      setRepeatLog([]);
+      repeatsRef.current = 0;
+      setRepeats(0);
+    } else return;
+    flash(t('instant.retry.ok'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recognizer, t]);
 
   /** Score what was heard (or a timeout), save it, and read the model answer once. */
   const finalize = useCallback(
@@ -251,6 +295,7 @@ export function Drill({
     setResult(null);
     setTimedOut(false);
     setError(null);
+    setNote(null);
     setMic('idle');
     setPhaseBoth('cue');
     t0.current = performance.now();
@@ -354,13 +399,15 @@ export function Drill({
           void finalize('', true); // said "skip": counts as a pass on this one
           return;
         }
+        if (final && isRetryCommand(final, itemRef.current.answer)) return resetAnswer();
         if (final) {
           heardRef.current = (heardRef.current + ' ' + final).trim();
           setHeard(heardRef.current);
           clearTimer(finishTimer);
+          clearTimer(liveWait);
           // Server clips already end at silence; the browser engine needs a settle time.
           const wait = server ? 250 : Math.max(900, settings.silenceSec * 1000);
-          finishTimer.current = window.setTimeout(() => void finalize(heardRef.current, false), wait);
+          finishTimer.current = window.setTimeout(() => void finalize(bestHeard(), false), wait);
         } else if (interim) {
           setHeard((heardRef.current + ' ' + interim).trim());
           clearTimer(finishTimer);
@@ -371,6 +418,7 @@ export function Drill({
         if (!final) return;
         setRepeatLive('');
         if (isNextCommand(final, itemRef.current.answer)) return nextRef.current(); // "next question" -> move on
+        if (isRetryCommand(final, itemRef.current.answer)) return resetAnswer();
         takeRepeat(final, true); // Whisper gives whole clips: judge each one at once
       }
     });
@@ -384,14 +432,26 @@ export function Drill({
         return;
       }
       if (p === 'cue' || p === 'speaking') {
+        if (final && isRetryCommand(final, itemRef.current.answer)) return resetAnswer();
         // Live words under the cue. The clock stops at the first word Chrome hears (earlier than Whisper's VAD).
         if (!speechAt.current && (final || interim)) markSpeechStart();
-        if (final) liveHeard.current = (liveHeard.current + ' ' + final).trim();
-        setHeard((liveHeard.current + ' ' + (interim ?? '')).trim());
-        if (interim) setMic('speaking');
+        if (final) {
+          liveHeard.current = (liveHeard.current + ' ' + final).trim();
+          setHeard(liveHeard.current);
+          setMic('transcribing');
+          clearTimer(liveWait);
+          // Chrome already has the sentence. If it passes, don't make the learner wait for Whisper;
+          // if not, give Whisper a bounded chance to hear it better, then judge on what Chrome heard.
+          if (scoreAnswer(itemRef.current, liveHeard.current).passed) void finalize(liveHeard.current, false);
+          else liveWait.current = window.setTimeout(() => void finalize(bestHeard(), false), LIVE_WAIT_MS);
+        } else if (interim) {
+          setHeard((liveHeard.current + ' ' + interim).trim());
+          setMic('speaking');
+        }
         return;
       }
       if (p !== 'result' || playingRef.current) return;
+      if (final && isRetryCommand(final, itemRef.current.answer)) return resetAnswer();
       if (interim) {
         setRepeatLive((liveBuf.current + ' ' + interim).trim());
         setMic('speaking');
@@ -421,6 +481,7 @@ export function Drill({
     return () => {
       clearTimers();
       clearTimer(liveTimer);
+      clearTimer(noteTimer);
       liveRec?.release();
       recognizer.setKeepAlive(false);
       recognizer.release();
@@ -553,6 +614,7 @@ export function Drill({
         {!showModel && <div className="mt-4 flex items-center justify-center">{micLine}</div>}
         {/* What the mic heard, as it comes in (the browser engine shows words live; Whisper after each pause). */}
         {heard && !showModel && <p className="mt-3 text-lg text-ink" aria-live="polite">{heard}</p>}
+        {note && <p className="mt-2 text-sm text-accent">{note}</p>}
       </div>
 
       {/* Model answer + score */}

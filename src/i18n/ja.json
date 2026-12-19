@@ -363,5 +363,6 @@
   "instant.repeat.ready": "マイク ON — どうぞ",
   "instant.repeat.micOff": "マイクが止まっています — 「聞く」を押してから言ってください",
   "instant.repeatCount": "リピート回数",
-  "instant.voiceNext": "詰まったら「next question」と言えば次へ進みます。"
+  "instant.voiceNext": "詰まったら「next question」で次へ、「retry」で言い直しです。",
+  "instant.retry.ok": "OK、もう一度どうぞ。"
 }
