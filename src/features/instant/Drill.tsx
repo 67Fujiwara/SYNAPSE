@@ -117,6 +117,8 @@ export function Drill({
   }, [server]);
   const liveBuf = useRef('');
   const liveTimer = useRef<number | null>(null);
+  /** Answer phase on a PC: what Chrome heard so far (shown live; used as the answer if Whisper comes back empty). */
+  const liveHeard = useRef('');
 
   const setPhaseBoth = (p: Phase) => {
     phaseRef.current = p;
@@ -253,11 +255,17 @@ export function Drill({
     t0.current = performance.now();
     cueAt.current = Date.now();
     armClock(limitSec);
-    liveRec?.stop();
     liveBuf.current = '';
+    liveHeard.current = '';
     setRepeatLive('');
     recognizer.setMuted(false);
     recognizer.start();
+    // PC: Chrome's recognition runs beside Whisper so the words show while the learner is still talking.
+    // Whisper still scores the answer; the live text only steps in if Whisper hears nothing.
+    if (liveRec) {
+      liveRec.setKeepAlive(true);
+      liveRec.start();
+    }
   }, [armClock, limitSec, recognizer, liveRec]);
 
   const next = useCallback(() => {
@@ -323,8 +331,11 @@ export function Drill({
       // Every clip reports back, even when Whisper heard nothing: that is how a noise burst is told apart from speech.
       recognizer.onClip = (_blob, text) => {
         if (text.trim()) return;
-        if (phaseRef.current === 'speaking') revertToCue();
-        else if (phaseRef.current === 'result') setMic('idle');
+        if (phaseRef.current === 'speaking') {
+          // Whisper heard nothing. If Chrome heard a sentence, that was the answer; otherwise it was noise.
+          if (liveHeard.current.split(/\s+/).filter(Boolean).length >= 2) void finalize(liveHeard.current, false);
+          else revertToCue();
+        } else if (phaseRef.current === 'result') setMic('idle');
       };
     }
     recognizer.onResult(({ final, interim, clipStartedAt }) => {
@@ -355,7 +366,16 @@ export function Drill({
     });
     // Live engine for the repeat phase (PC): words appear as they are spoken; a repeat counts when complete.
     liveRec?.onResult(({ final, interim }) => {
-      if (phaseRef.current !== 'result' || playingRef.current) return;
+      const p = phaseRef.current;
+      if (p === 'cue' || p === 'speaking') {
+        // Live words under the cue. The clock stops at the first word Chrome hears (earlier than Whisper's VAD).
+        if (!speechAt.current && (final || interim)) markSpeechStart();
+        if (final) liveHeard.current = (liveHeard.current + ' ' + final).trim();
+        setHeard((liveHeard.current + ' ' + (interim ?? '')).trim());
+        if (interim) setMic('speaking');
+        return;
+      }
+      if (p !== 'result' || playingRef.current) return;
       if (interim) {
         setRepeatLive((liveBuf.current + ' ' + interim).trim());
         setMic('speaking');

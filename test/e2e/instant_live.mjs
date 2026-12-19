@@ -35,11 +35,12 @@ await ctx.addInitScript((token) => {
 }, TOKEN);
 let uploads = 0;
 let page;
+let whisperDeaf = false; // when true, Whisper returns nothing (the live transcript must step in)
 await ctx.route('**/api/transcribe', async (r) => {
   uploads++;
   const cue = await page.textContent('.font-display.text-2xl.font-medium').catch(() => '');
   await sleep(300);
-  await r.fulfill({ json: { text: (byCue.get(cue?.trim()) ?? 'I have two meetings today').replace(/\.$/, ''), engine: 'mock' } });
+  await r.fulfill({ json: { text: whisperDeaf ? '' : (byCue.get(cue?.trim()) ?? 'I have two meetings today').replace(/\.$/, ''), engine: 'mock' } });
 });
 await fetch('http://127.0.0.1:8787/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ sttEngine: 'server', ttsEngine: 'browser', uiLang: 'en', silenceSec: 1.0, micSensitivity: 'normal' }) });
 page = await ctx.newPage();
@@ -49,7 +50,12 @@ await page.selectOption('select[aria-label="Repeats"]', '3');
 if (byCue.size === 0) { await page.locator('button:has-text("Drills")').first().click(); await page.locator('button:has-text("Add starter set")').click(); await page.waitForSelector('text=/Added 10 drills|Nothing new/'); await loadItems(); }
 await page.locator('button:has-text("Start")').first().click();
 await page.waitForSelector('text=Japanese → English');
-
+// Answer phase: Chrome's words show under the cue while Whisper is still working.
+await page.waitForTimeout(700);
+await page.evaluate(() => window.__emit('I worked', false));
+await page.waitForTimeout(200);
+const liveUnderCue = (await page.locator('.card p.text-lg').first().textContent().catch(() => '')) ?? '';
+console.log('live words under the cue while answering:', /I worked/.test(liveUnderCue), `(${liveUnderCue.trim()})`);
 await page.waitForSelector('text=Repeat the model answer', { timeout: 15000 });
 const cue = (await page.textContent('.font-display.text-2xl.font-medium')).trim();
 const ans = (byCue.get(cue) ?? '').replace(/\.$/, '');
@@ -74,10 +80,18 @@ await page.evaluate((a) => window.__emit(a + '. ' + a, true), ans);
 await page.waitForTimeout(1500);
 const body = await page.textContent('body');
 console.log('three in a row -> auto-advanced to 2/10:', /2 \/ 10/.test(body), '| Whisper uploads during the repeat phase:', uploads - u0);
-// Cue 2: the live recognizer must be off again and Whisper back on.
+// Cue 2: Whisper hears nothing this time; the sentence Chrome heard becomes the answer.
 await page.waitForTimeout(500);
-const liveOff = await page.evaluate(() => !(window.__rec && window.__rec.__on));
-console.log('live recognizer stopped for the next cue:', liveOff);
+whisperDeaf = true;
+const cue2 = (await page.textContent('.font-display.text-2xl.font-medium')).trim();
+const ans2 = (byCue.get(cue2) ?? 'I have two meetings today').replace(/\.$/, '');
+await page.evaluate((a) => window.__emit(a.split(' ').slice(0, 2).join(' '), false), ans2);
+await page.waitForTimeout(150);
+await page.evaluate((a) => window.__emit(a, true), ans2);
+await page.waitForSelector('text=Repeat the model answer', { timeout: 15000 });
+const body2 = await page.textContent('body');
+console.log('Whisper empty -> live transcript used as the answer:', body2.includes('You said: ' + ans2) || body2.includes(ans2), '| score', body2.match(/(\d+)%/)?.[0], '| uploads after cue 2 started', uploads);
+whisperDeaf = false;
 await page.screenshot({ path: `${OUT}/80-live-repeat.png`, fullPage: true });
 console.log('errors:', errors);
 await fetch('http://127.0.0.1:8787/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ ttsEngine: 'server' }) });

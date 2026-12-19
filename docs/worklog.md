@@ -274,3 +274,12 @@
   1 つの final に 2 回分で自動的に次へ → 次のお題で live が止まり Whisper が戻る）。`instant_server.mjs` は Web Speech 無し（iPhone 相当）に変更して
   Whisper だけの経路を維持。新しいコンテナになったので `.dev.vars` / `wrangler.local.toml` / `test/e2e/node_modules`（playwright-core への
   シンボリックリンク、gitignore 済み）を作り直した
+
+## 2026-12-19 — 答える側にもリアルタイム文字起こし（PC）
+
+- 要望: お題に答えている最中も、話した言葉をその場に出してほしい（Whisper は黙ってから出るので手応えが無い）
+- 対策: PC では答える間も Chrome の認識を Whisper と並走させる（`showCue` で `liveRec.start()`）。interim をお題の下に流し、
+  最初の単語が出た時点で時計を止める（Whisper の VAD より早く正確）。**採点は今までどおり Whisper**。Whisper が空を返した
+  （ノイズ扱いになった）ときだけ、Chrome が聞いた文（2 語以上）を答えとして採点する（`onClip` の空の分岐）
+- 検証: `instant_live.mjs` に 2 つ追加: お題の下に interim が出る / Whisper が空のときに Chrome の文で 100% になる。iPhone 相当と
+  ブラウザ認識の経路も通る
