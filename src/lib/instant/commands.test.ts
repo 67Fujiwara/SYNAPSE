@@ -23,4 +23,10 @@ describe('isNextCommand', () => {
     expect(isNextCommand('next', "What's next?")).toBe(false);
     expect(isNextCommand('skip', 'Skip the meeting.')).toBe(false);
   });
+  it('still fires when only part of the command appears in the answer', () => {
+    expect(isNextCommand('next question', 'The customer wants the FAT next Friday.')).toBe(true);
+    expect(isNextCommand('okay next question', "What's next on the list?")).toBe(true);
+    expect(isRetryCommand('one more time', 'Say it one more time, please.')).toBe(false);
+    expect(isRetryCommand('retry', 'Say it one more time, please.')).toBe(true);
+  });
 });

@@ -8,6 +8,21 @@ const NEXT = /^(?:(?:ok|okay|yeah|yes|alright|um|uh)\s+)*(?:next(?:\s+(?:questio
  * Short utterances only, and never when the model answer itself contains the command word
  * (so "What's next?" can still be repeated).
  */
+const FILLER = new Set(['ok', 'okay', 'yeah', 'yes', 'alright', 'um', 'uh', 'sorry', 'wait', 'please']);
+
+/** True when the command's own words (fillers stripped) occur, in order, inside the model answer:
+ *  then the learner may just be repeating the answer ("What's next?" -> "next"), so it is not a command. */
+function partOfAnswer(words: string[], answer: string): boolean {
+  const core = words.filter((w) => !FILLER.has(w));
+  const a = normalize(answer);
+  if (core.length === 0 || a.length < core.length) return false;
+  outer: for (let i = 0; i + core.length <= a.length; i++) {
+    for (let j = 0; j < core.length; j++) if (a[i + j] !== core[j]) continue outer;
+    return true;
+  }
+  return false;
+}
+
 const RETRY = /^(?:(?:ok|okay|yeah|yes|um|uh|sorry|wait)\s+)*(?:(?:let\s+me\s+|can\s+i\s+|i\s+want\s+to\s+|i'll\s+)?(?:retry|try\s+again|start\s+over|do\s+over|redo|say\s+(?:it|that)\s+again|one\s+more\s+time|again|reset))(?:\s+please)?$/;
 
 /** True when `text` asks to wipe the current attempt and say it again. Same guards as isNextCommand. */
@@ -15,14 +30,12 @@ export function isRetryCommand(text: string, answer = ''): boolean {
   const words = normalize(text);
   if (words.length === 0 || words.length > 6) return false;
   if (!RETRY.test(words.join(' '))) return false;
-  const a = new Set(normalize(answer));
-  return !['retry', 'again', 'reset', 'redo'].some((w) => a.has(w) && words.includes(w));
+  return !partOfAnswer(words, answer);
 }
 
 export function isNextCommand(text: string, answer = ''): boolean {
   const words = normalize(text);
   if (words.length === 0 || words.length > 5) return false;
   if (!NEXT.test(words.join(' '))) return false;
-  const a = new Set(normalize(answer));
-  return !['next', 'skip', 'pass'].some((w) => a.has(w) && words.includes(w));
+  return !partOfAnswer(words, answer);
 }

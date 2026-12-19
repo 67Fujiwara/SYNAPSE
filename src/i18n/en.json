@@ -364,5 +364,6 @@
   "instant.repeat.micOff": "Mic is off — tap Listen, then say it",
   "instant.repeatCount": "Repeats",
   "instant.voiceNext": "Stuck? Say “next question” to move on, or “retry” to start the sentence over.",
-  "instant.retry.ok": "OK — say it again."
+  "instant.retry.ok": "OK — say it again.",
+  "shadow.voiceHint": "Voice: say “retry” to start over, “next question” to move on."
 }

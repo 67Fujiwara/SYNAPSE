@@ -13,6 +13,7 @@ node test/e2e/instant_server.mjs   /tmp/shots /tmp/bursts.wav $TOKEN   # 瞬間�
 node test/e2e/instant.mjs          /tmp/shots $TOKEN                   # 瞬間英作文: ブラウザ認識経路
 node test/e2e/instant_live.mjs     /tmp/shots /tmp/bursts.wav $TOKEN   # 瞬間英作文: PC のリピート（Whisper で答え → Chrome 認識で連続リピート）
 node test/e2e/karaoke.mjs          /tmp/shots $TOKEN                   # シャドーイングのカラオケ: 強調が音声（無音・間）に追従するか
+node test/e2e/shadow_voice.mjs     /tmp/shots $TOKEN                   # シャドーイングの音声コマンド（retry / next question、両エンジン）
 ```
 
 `personas*.mjs` は第 3 引数に場面名（カンマ区切り）を渡すと絞れる。AI の API はすべてモック（鍵不要）。

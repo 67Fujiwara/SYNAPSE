@@ -316,3 +316,17 @@
 - 対策（`reportMic`、`Drill.tsx`）: 2 本の状態を OR で持ち、ON は即時、OFF は 600ms 続いたときだけ表示する
 - 検証: 1.5 秒ごとにセッションが切れる偽の認識 + 偽マイクで 12 秒間 50ms ごとに表示を見て、切り替わり 0 回・OFF 0 回
   （`scratchpad/pw/micflicker.mjs`。CHROME_PATH=/usr/bin/google-chrome を使う）
+
+## 2026-12-19 — シャドーイングにも「retry」「next question」
+
+- 瞬間英作文と同じ `isNextCommand` / `isRetryCommand` を `Practice.tsx` に接続
+  - 録音中（attempt）: 「retry」で聞いた文と録音中のクリップを捨てて聞き直し、「next question」で中断して次の文へ
+  - 採点後: 「retry」でもう一度最初から（Overlap / Shadow なら再生込みで `speak()`）、「next question」で次へ
+  - 採点後もマイクを**コマンド待ち**で開けておく（`modeRef = 'command'`。コマンド以外は無視）。PC + Whisper の構成では
+    Chrome の認識（`cmdRec`）を画面にいる間ずっと動かし、お手本の再生中だけ止める。iPhone は本体の認識を keepAlive で使う
+  - ボタンの「聞いています」はコマンド待ちでは出さない（`attempting && listening`）
+- コマンド判定の見直し: 「next question」なのに答えに next が含まれる文（"… FAT next Friday."）で発火しなかった。
+  単語単位の除外をやめ、**コマンド本体の語列がそのまま答えの中に現れるときだけ**除外する（`partOfAnswer`: "What's next?" の「next」、
+  "Could you say it again?" の「say it again」は除外、「next question」は通る）。テスト追加
+- 検証: `test/e2e/shadow_voice.mjs`（ブラウザ認識: 誤答 → retry で消えて聞き続ける → 採点 → try again で再挑戦 → next question で次の文 /
+  サーバー認識: 開いた時点でコマンド待ちが動き、next question で次へ）。瞬間英作文の live と personas2 の shadowing も通過
