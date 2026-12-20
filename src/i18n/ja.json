@@ -376,5 +376,9 @@
   "instant.patterns.today": "今日の 3 つ",
   "instant.patterns.paraphrase": "同じ意味の別の型",
   "instant.patterns.how": "「始める」は、この型の問題を仕事と日常から 10 問作って始めます（AI）。「AI で 10 問作る」で追加できます。",
-  "instant.pattern.frame": "型"
+  "instant.pattern.frame": "型",
+  "instant.combo": "型を組み合わせる",
+  "instant.combo.sub": "動画の最後の段階。2 つの型を 1 つの答えで使います（例: I feel like I'm getting sick, but I'll do my best.）。2 つ選んで「始める」。その組で 10 問作ります。",
+  "instant.combo.pick": "型 {n}",
+  "instant.combo.today": "今日の組"
 }

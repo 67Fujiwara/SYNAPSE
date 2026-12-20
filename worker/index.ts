@@ -461,15 +461,26 @@ const InstantSchema = z.object({
 
 /** Generate a fresh set of drills for one level from the learner's own material. */
 app.post('/api/instant/generate', async (c) => {
-  const b = (await c.req.json()) as { level?: number; count?: number; focus?: string; model?: string; pattern?: PatternReq };
+  const b = (await c.req.json()) as { level?: number; count?: number; focus?: string; model?: string; pattern?: PatternReq; patterns?: PatternReq[] };
   if (!isLevel(b.level)) return c.json({ error: 'level 1..5 required' }, 400);
   const spec = levelSpec(b.level);
   const count = Math.max(3, Math.min(15, Number(b.count) || 10));
-  const pat = b.pattern && typeof b.pattern.id === 'string' && typeof b.pattern.frame === 'string' ? b.pattern : null;
-  const m = await instantMaterials(c.env.DB, b.level, pat ? `pattern:${pat.id.slice(0, 20)}` : undefined);
+  const validPat = (p: unknown): p is PatternReq => Boolean(p) && typeof (p as PatternReq).id === 'string' && typeof (p as PatternReq).frame === 'string';
+  const pat = validPat(b.pattern) ? b.pattern : null;
+  // Combination round: 2–3 patterns that every answer must use together.
+  const combo = Array.isArray(b.patterns) ? b.patterns.filter(validPat).slice(0, 3) : [];
+  const comboTopic = combo.length >= 2 ? `combo:${combo.map((p) => p.id.slice(0, 20)).sort().join('+')}` : null;
+  const topic = comboTopic ?? (pat ? `pattern:${pat.id.slice(0, 20)}` : undefined);
+  const m = await instantMaterials(c.env.DB, b.level, topic);
   const lines = [
     `LEVEL ${spec.level}: ${spec.brief}`,
-    pat
+    comboTopic
+      ? [
+          `COMBINATION ROUND. Every answer must use ALL of these patterns together, in one sentence or two short connected sentences (the way the lesson builds "I feel like I'm getting sick, but I'll do my best."):`,
+          ...combo.map((p, i) => `${i + 1}. "${p.frame.slice(0, 80)}" (${(p.nameJa ?? '').slice(0, 60)}) e.g. ${(p.examples ?? []).slice(0, 3).map((e) => String(e).slice(0, 100)).join(' / ')}`),
+          `Produce exactly ${count} drills: about 70% kind "sentence" (a natural Japanese sentence whose English answer uses every pattern above; everyday life and the learner's engineering work), 30% kind "situation" (Japanese description of what to say; keywords = the fixed words of each pattern). No "transform" drills. Keep each pattern's exact words (wanna / gonna / gotta as in the lesson). Answers may run to ${spec.words[1] + 6} words.`,
+        ].join('\n')
+      : pat
       ? [
           `PATTERN ROUND. Every drill practises this one pattern: "${pat.frame.slice(0, 80)}" (${(pat.nameJa ?? '').slice(0, 60)}).${pat.noteJa ? ` Note: ${pat.noteJa.slice(0, 160)}` : ''}`,
           `Examples from the lesson:\n- ${(pat.examples ?? []).slice(0, 8).map((e) => String(e).slice(0, 120)).join('\n- ')}`,
@@ -499,7 +510,7 @@ app.post('/api/instant/generate', async (c) => {
   }
   if (!parsed) return c.json({ error: 'Drills could not be generated.' }, 502);
   const items: NewInstantItem[] = parsed.items.map((it) => {
-    const kind = pat ? it.kind : spec.cueKind;
+    const kind = comboTopic ? (it.kind === 'situation' ? 'situation' : 'sentence') : pat ? it.kind : spec.cueKind;
     return {
       level: spec.level,
       cueKind: kind,
@@ -508,8 +519,8 @@ app.post('/api/instant/generate', async (c) => {
       answer: it.answer,
       alternatives: it.alternatives,
       keywords: kind === 'situation' ? it.keywords : [],
-      hint: it.hint || (pat ? `型: ${pat.frame}` : null),
-      topic: pat ? `pattern:${pat.id.slice(0, 20)}` : it.topic || null,
+      hint: it.hint || (comboTopic ? `型: ${combo.map((p) => p.frame).join(' + ')}` : pat ? `型: ${pat.frame}` : null),
+      topic: topic ?? it.topic ?? null,
       source: 'ai',
     };
   });

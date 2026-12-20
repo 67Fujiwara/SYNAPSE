@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Plus, Sparkles, Volume2, X, Zap } from 'lucide-react';
 import type { InstantItem } from '@shared/types';
 import { INSTANT_MASTER_COUNT, LEVELS, levelSpec, type InstantLevel, type LevelSpec } from '@shared/instant';
-import { PATTERN_GROUPS, PATTERN_TOPIC_PREFIX, PATTERNS, patternsOfTheDay, type Pattern, type PatternGroup } from '@shared/patterns';
+import { COMBO_TOPIC_PREFIX, PATTERN_GROUPS, PATTERN_TOPIC_PREFIX, PATTERNS, comboTopic, patternsOfTheDay, patternsOfTopic, type Pattern, type PatternGroup } from '@shared/patterns';
 import { localDate } from '@/lib/util';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -76,6 +76,7 @@ export function InstantPage() {
   const [patternQuery, setPatternQuery] = useState('');
   const [roundTitle, setRoundTitle] = useState<string | null>(null);
   const today = useMemo(() => patternsOfTheDay(localDate()), []);
+  const [comboIds, setComboIds] = useState<[string, string]>(() => [today[0].id, today[1].id]);
 
   const setRelaxed = (v: boolean) => {
     setRelaxedState(v);
@@ -175,6 +176,68 @@ export function InstantPage() {
     setRoundTitle(`${p.nameJa} · ${p.frame}`);
     setRound({ spec: levelSpec(p.level), items });
   };
+
+  /** Combination round: two patterns in every answer. Generates 10 when the pair has none yet. */
+  const startCombo = async (ids: string[]) => {
+    const pats = ids.map((id) => PATTERNS.find((p) => p.id === id)).filter((p): p is Pattern => Boolean(p));
+    if (pats.length < 2 || new Set(ids).size < 2) return;
+    if (engine === 'server') primeMic();
+    synth.unlock();
+    const topic = comboTopic(pats.map((p) => p.id));
+    const level = Math.min(3, Math.max(2, ...pats.map((p) => p.level))) as InstantLevel;
+    let { due, later } = deck.forTopic(topic);
+    if (due.length + later.length === 0) {
+      setBusy(`combo`);
+      setNote(t('instant.generating'));
+      try {
+        const added = await api.generateInstant(level, 10, undefined, undefined, pats);
+        deck.absorb(added);
+        due = added;
+        later = [];
+        setNote(null);
+      } catch (e) {
+        setNote(e instanceof Error ? e.message : String(e));
+        return;
+      } finally {
+        setBusy(null);
+      }
+    }
+    const items = buildRound(due, later);
+    if (items.length === 0) return;
+    setRoundTitle(pats.map((p) => p.frame).join(' + '));
+    setRound({ spec: levelSpec(level), items });
+  };
+  const generateCombo = async (ids: string[]) => {
+    const pats = ids.map((id) => PATTERNS.find((p) => p.id === id)).filter((p): p is Pattern => Boolean(p));
+    if (pats.length < 2 || new Set(ids).size < 2) return;
+    const level = Math.min(3, Math.max(2, ...pats.map((p) => p.level))) as InstantLevel;
+    setBusy('combo');
+    setNote(t('instant.generating'));
+    try {
+      const added = await api.generateInstant(level, 10, undefined, undefined, pats);
+      deck.absorb(added);
+      setNote(added.length ? t('instant.added', { n: added.length }) : t('instant.nothingNew'));
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  /** Pairs that already have drills, most practised first. */
+  const combos = useMemo(() => {
+    const byTopic = new Map<string, { total: number; due: number; mastered: number; attempts: number }>();
+    const now = Date.now();
+    for (const i of deck.items) {
+      if (!i.topic?.startsWith(COMBO_TOPIC_PREFIX)) continue;
+      const c = byTopic.get(i.topic) ?? { total: 0, due: 0, mastered: 0, attempts: 0 };
+      c.total += 1;
+      if (!i.dueAt || Date.parse(i.dueAt) <= now) c.due += 1;
+      if (i.masteredCount >= INSTANT_MASTER_COUNT) c.mastered += 1;
+      c.attempts += i.attempts;
+      byTopic.set(i.topic, c);
+    }
+    return [...byTopic.entries()].sort((a, b) => b[1].attempts - a[1].attempts);
+  }, [deck.items]);
 
   const playExample = (text: string) => {
     synth.unlock();
@@ -341,6 +404,54 @@ export function InstantPage() {
           ))}
         </Card>
       )}
+      {/* 組み合わせ: two patterns in one answer */}
+      <Card className="flex flex-col gap-3" data-combo>
+        <div>
+          <h3 className="font-display text-base font-semibold">{t('instant.combo')}</h3>
+          <p className="text-sm text-ink-2">{t('instant.combo.sub')}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {([0, 1] as const).map((k) => (
+            <select
+              key={k}
+              value={comboIds[k]}
+              onChange={(e) => setComboIds((c) => (k === 0 ? [e.target.value, c[1]] : [c[0], e.target.value]))}
+              className="h-9 max-w-[260px] text-sm"
+              aria-label={t('instant.combo.pick', { n: k + 1 })}
+            >
+              {PATTERNS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.frame} — {p.nameJa}
+                </option>
+              ))}
+            </select>
+          ))}
+          <Button size="sm" onClick={() => void startCombo(comboIds)} disabled={busy !== null || comboIds[0] === comboIds[1]}>
+            <Zap size={14} /> {busy === 'combo' ? t('instant.generating') : t('instant.start')}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void generateCombo(comboIds)} disabled={busy !== null || comboIds[0] === comboIds[1]}>
+            <Sparkles size={14} /> {t('instant.generate')}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setComboIds([today[0].id, today[1].id])}>
+            {t('instant.combo.today')}
+          </Button>
+        </div>
+        {combos.length > 0 && (
+          <ul className="divide-y divide-line/70 text-sm">
+            {combos.map(([topic, c]) => (
+              <li key={topic} className="flex flex-wrap items-center justify-between gap-2 py-1.5" data-combo-row={topic}>
+                <span>
+                  <span className="font-medium">{patternsOfTopic(topic).map((p) => p.frame).join(' + ')}</span>
+                  <span className="ml-2 text-xs tabular-nums text-ink-3">{t('instant.counts', { due: c.due, total: c.total, mastered: c.mastered })}</span>
+                </span>
+                <Button size="sm" variant="outline" onClick={() => void startCombo(topic.slice(COMBO_TOPIC_PREFIX.length).split('+'))} disabled={busy !== null}>
+                  <Zap size={14} /> {t('instant.start')}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
       {(Object.keys(PATTERN_GROUPS) as PatternGroup[]).map((g) => {
         const rows = patternRows.filter((p) => p.group === g);
         if (rows.length === 0) return null;

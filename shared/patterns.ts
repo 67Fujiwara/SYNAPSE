@@ -102,6 +102,28 @@ export function patternOf(topic: string | null | undefined): Pattern | undefined
   return PATTERNS.find((p) => p.id === id);
 }
 
+export const COMBO_TOPIC_PREFIX = 'combo:';
+/** Topic key for a round that combines several patterns in one answer, e.g. "combo:b8+b10". */
+export function comboTopic(ids: string[]): string {
+  return COMBO_TOPIC_PREFIX + [...ids].sort().join('+');
+}
+/** The patterns a topic refers to: one for "pattern:x", several for "combo:x+y", none otherwise. */
+export function patternsOfTopic(topic: string | null | undefined): Pattern[] {
+  if (!topic) return [];
+  if (topic.startsWith(PATTERN_TOPIC_PREFIX)) {
+    const p = patternOf(topic);
+    return p ? [p] : [];
+  }
+  if (topic.startsWith(COMBO_TOPIC_PREFIX)) {
+    return topic
+      .slice(COMBO_TOPIC_PREFIX.length)
+      .split('+')
+      .map((id) => PATTERNS.find((p) => p.id === id))
+      .filter((p): p is Pattern => Boolean(p));
+  }
+  return [];
+}
+
 /** Three patterns for today, rotating by date so the whole set comes round every few weeks. */
 export function patternsOfTheDay(dateKey: string, n = 3): Pattern[] {
   let h = 0;

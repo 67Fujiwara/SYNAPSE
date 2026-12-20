@@ -89,8 +89,8 @@ export const api = {
   // Phase 4
   instantItems: (level?: number) => request<InstantItem[]>(`/api/instant/items${level ? `?level=${level}` : ''}`),
   addInstantItems: (items: NewInstantItem[]) => request<InstantItem[]>('/api/instant/items', { method: 'POST', body: JSON.stringify({ items }) }),
-  generateInstant: (level: number, count = 10, focus?: string, pattern?: Pattern) =>
-    request<InstantItem[]>('/api/instant/generate', { method: 'POST', body: JSON.stringify({ level, count, focus, pattern }) }),
+  generateInstant: (level: number, count = 10, focus?: string, pattern?: Pattern, patterns?: Pattern[]) =>
+    request<InstantItem[]>('/api/instant/generate', { method: 'POST', body: JSON.stringify({ level, count, focus, pattern, patterns }) }),
   deleteInstantItem: (id: string) => request<{ ok: boolean }>(`/api/instant/items/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   instantAttempt: (a: { itemId: string; score: number; latencySec: number; heard: string; passed: boolean; timedOut: boolean }) =>
     request<{ item: InstantItem; bonusXp: number }>('/api/instant/attempts', { method: 'POST', body: JSON.stringify(a) }),

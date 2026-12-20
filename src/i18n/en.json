@@ -376,5 +376,9 @@
   "instant.patterns.today": "Today's three",
   "instant.patterns.paraphrase": "Same meaning, other frames",
   "instant.patterns.how": "Start makes 10 drills for this pattern from your work and daily life (AI); Make 10 adds more.",
-  "instant.pattern.frame": "Pattern"
+  "instant.pattern.frame": "Pattern",
+  "instant.combo": "Combine two patterns",
+  "instant.combo.sub": "The lesson's last step: one answer that uses both patterns (e.g. I feel like I'm getting sick, but I'll do my best.). Pick two and start; 10 drills are made for the pair.",
+  "instant.combo.pick": "Pattern {n}",
+  "instant.combo.today": "Today's pair"
 }

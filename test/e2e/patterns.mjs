@@ -28,6 +28,16 @@ await ctx.addInitScript((token) => {
 let lastReq = null;
 await ctx.route('**/api/instant/generate', async (r) => {
   lastReq = JSON.parse(r.request().postData());
+  if (Array.isArray(lastReq.patterns) && lastReq.patterns.length >= 2) {
+    const ids = lastReq.patterns.map((x) => x.id).sort().join('+');
+    const frames = lastReq.patterns.map((x) => x.frame).join(' + ');
+    const items = [
+      { level: lastReq.level, cueKind: 'sentence', cue: '体調が悪くなってきた気がするけど、頑張ります。', answer: "I feel like I'm getting sick, but I'll do my best.", alternatives: [], keywords: [], hint: `型: ${frames}`, topic: `combo:${ids}`, source: 'ai' },
+      { level: lastReq.level, cueKind: 'situation', cue: '遅くなりそうな気がするが、行くつもりだと同僚に言う。', answer: "I feel like I'm gonna be late, but I'm still coming.", alternatives: [], keywords: ['I feel like', 'but'], hint: `型: ${frames}`, topic: `combo:${ids}`, source: 'ai' },
+    ];
+    const res = await fetch('http://127.0.0.1:8787/api/instant/items', { method: 'POST', headers: H, body: JSON.stringify({ items }) });
+    return r.fulfill({ status: 200, body: await res.text(), headers: { 'Content-Type': 'application/json' } });
+  }
   const p = lastReq.pattern;
   const items = [
     { level: p.level ?? 1, cueKind: 'sentence', cue: 'そんなにお腹は空いていません。', answer: "I'm not that hungry.", alternatives: [], keywords: [], hint: `型: ${p.frame}`, topic: `pattern:${p.id}`, source: 'ai' },
@@ -69,6 +79,21 @@ await page.click('text=やめる');
 await page.waitForSelector('text=型で練習');
 await sleep(300);
 console.log('counts shown on the pattern row:', /全 3 問/.test(await page.locator('li[data-pattern="a1"]').textContent()));
+// ---- Combination round: pick b8 + b10, start, both frames on the cue, then the pair shows up as a row.
+await page.selectOption('select[aria-label="型 1"]', 'b8');
+await page.selectOption('select[aria-label="型 2"]', 'b10');
+await page.locator('[data-combo] button:has-text("始める")').first().click();
+await page.waitForSelector('text=1 / 2', { timeout: 15000 });
+const cb = await page.textContent('body');
+console.log('combo request carries both patterns:', (lastReq?.patterns ?? []).map((x) => x.id).sort().join('+') === 'b10+b8' && lastReq?.level === 2, '| both frames on the cue:', /I feel like ~\s+\+\s+~, but ~/.test(cb), '| title:', /I feel like ~ \+ ~, but ~/.test(cb));
+await page.evaluate(() => window.__emit("I feel like I'm getting sick, but I'll do my best", true));
+await page.waitForSelector('text=お手本を', { timeout: 8000 });
+console.log('combo answer scored:', /100%/.test(await page.textContent('body')));
+await page.click('text=やめる');
+await page.waitForSelector('text=型で練習');
+await sleep(300);
+const row = page.locator('li[data-combo-row="combo:b10+b8"]');
+console.log('combo row listed with counts:', (await row.count()) === 1 && /全 2 問/.test(await row.textContent()));
 await page.screenshot({ path: `${OUT}/90-patterns.png`, fullPage: true });
 await fetch('http://127.0.0.1:8787/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ sttEngine: 'server', ttsEngine: 'server', uiLang: 'en' }) });
 console.log('errors:', errors);

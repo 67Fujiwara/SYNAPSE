@@ -12,7 +12,7 @@ import type { Recognizer, Synthesizer } from '@/lib/speech/types';
 import { scoreAnswer, type ScoreResult } from '@/lib/instant/score';
 import { countRepeats } from '@/lib/instant/repeat';
 import { isNextCommand, isRetryCommand } from '@/lib/instant/commands';
-import { patternOf } from '@shared/patterns';
+import { patternsOfTopic } from '@shared/patterns';
 import { cx } from '@/lib/util';
 import { isIOS } from '@/lib/speech/platform';
 import type { AttemptInput } from './useInstantDeck';
@@ -629,7 +629,11 @@ export function Drill({
       {/* Cue */}
       <div className="card px-6 py-8 text-center">
         <div className="text-[11px] uppercase tracking-wide text-ink-3">{t(`instant.cue.${item.cueKind}`)}</div>
-        {patternOf(item.topic) && <div className="mt-1 text-sm text-accent">{t('instant.pattern.frame')}: {patternOf(item.topic)?.frame}</div>}
+        {patternsOfTopic(item.topic).length > 0 && (
+          <div className="mt-1 text-sm text-accent">
+            {t('instant.pattern.frame')}: {patternsOfTopic(item.topic).map((p) => p.frame).join('  +  ')}
+          </div>
+        )}
         <p className="mt-2 font-display text-2xl font-medium leading-snug">{item.cue}</p>
         {item.transform && <p className="mt-2 text-lg text-accent">→ {item.transform}</p>}
         {!showModel && <div className="mt-4 flex items-center justify-center">{micLine}</div>}
