@@ -324,7 +324,7 @@
   "instant.timeout": "Time's up",
   "instant.fast": "fast",
   "instant.latency.help": "Seconds from cue to your first word",
-  "instant.model": "Model answer",
+  "instant.model": "Model answer (the one to repeat)",
   "instant.youSaid": "You said",
   "instant.alternatives": "Other ways to say it",
   "instant.repeat": "Repeat the model answer ×{n}",
@@ -380,5 +380,6 @@
   "instant.combo": "Combine two patterns",
   "instant.combo.sub": "The lesson's last step: one answer that uses both patterns (e.g. I feel like I'm getting sick, but I'll do my best.). Pick two and start; 10 drills are made for the pair.",
   "instant.combo.pick": "Pattern {n}",
-  "instant.combo.today": "Today's pair"
+  "instant.combo.today": "Today's pair",
+  "instant.scoredAgainst": "Closest accepted wording (your answer was scored against this)"
 }

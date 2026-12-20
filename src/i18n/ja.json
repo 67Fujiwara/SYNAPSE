@@ -324,7 +324,7 @@
   "instant.timeout": "時間切れ",
   "instant.fast": "速い",
   "instant.latency.help": "お題が出てから最初の一語までの秒数",
-  "instant.model": "お手本",
+  "instant.model": "お手本（リピートするのはこちら）",
   "instant.youSaid": "あなた",
   "instant.alternatives": "他の言い方",
   "instant.repeat": "お手本を {n} 回リピート",
@@ -380,5 +380,6 @@
   "instant.combo": "型を組み合わせる",
   "instant.combo.sub": "動画の最後の段階。2 つの型を 1 つの答えで使います（例: I feel like I'm getting sick, but I'll do my best.）。2 つ選んで「始める」。その組で 10 問作ります。",
   "instant.combo.pick": "型 {n}",
-  "instant.combo.today": "今日の組"
+  "instant.combo.today": "今日の組",
+  "instant.scoredAgainst": "いちばん近い別解（採点はこの文と比べました）"
 }

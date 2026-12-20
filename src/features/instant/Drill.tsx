@@ -654,6 +654,7 @@ export function Drill({
               {!timedOut && latency <= spec.fastSec && result.passed && <span className="ml-1 text-xs text-accent">{t('instant.fast')}</span>}
             </span>
           </div>
+          {result.ref !== item.answer && <p className="-mb-2 text-[11px] uppercase tracking-wide text-ink-3">{t('instant.scoredAgainst')}</p>}
           <p className="transcript-text font-medium leading-relaxed">
             {words.map((w, i) => {
               const mark = result.align.words[i]?.mark;
