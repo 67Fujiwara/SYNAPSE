@@ -369,5 +369,12 @@
   "talk.note.undo": "OK、直前のやり取りを取り消しました。もう一度どうぞ。",
   "talk.note.retry": "OK、今の発言を消しました。もう一度どうぞ。",
   "talk.note.skip": "OK、別の質問にします。",
-  "talk.voiceHint": "声で操作: 「retry」で直前の発言を取り消し、「next question」で別の質問へ。"
+  "talk.voiceHint": "声で操作: 「retry」で直前の発言を取り消し、「next question」で別の質問へ。",
+  "instant.patterns": "型で練習",
+  "instant.patterns.sub": "動画 2 本の 55 パターン。例文を聞いて真似たら、スロットを入れ替えて言う（日本語 → 英語）・場面で使う・同じ意味をこの型で言い換える、の 3 種で回します。",
+  "instant.patterns.search": "型を探す（英語・日本語・例文）",
+  "instant.patterns.today": "今日の 3 つ",
+  "instant.patterns.paraphrase": "同じ意味の別の型",
+  "instant.patterns.how": "「始める」は、この型の問題を仕事と日常から 10 問作って始めます（AI）。「AI で 10 問作る」で追加できます。",
+  "instant.pattern.frame": "型"
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { InstantItem, NewInstantItem } from '@shared/types';
 import type { InstantLevel } from '@shared/instant';
+import type { Pattern } from '@shared/patterns';
 import { api, getToken } from '@/lib/api/client';
 
 export interface AttemptInput {
@@ -43,10 +44,15 @@ export function useInstantDeck() {
     return added;
   }, []);
 
-  const generate = useCallback(async (level: InstantLevel, focus?: string) => {
-    const added = await api.generateInstant(level, 10, focus);
+  const generate = useCallback(async (level: InstantLevel, focus?: string, pattern?: Pattern) => {
+    const added = await api.generateInstant(level, 10, focus, pattern);
     if (added.length) setItems((prev) => [...added, ...prev]);
     return added.length;
+  }, []);
+
+  /** Add items fetched elsewhere (e.g. generated on the way into a round) to the local list. */
+  const absorb = useCallback((added: InstantItem[]) => {
+    if (added.length) setItems((prev) => [...added.filter((a) => !prev.some((p) => p.id === a.id)), ...prev]);
   }, []);
 
   const remove = useCallback(async (id: string) => {
@@ -66,6 +72,10 @@ export function useInstantDeck() {
     const lv = items.filter((i) => i.level === level);
     return { all: lv, due: lv.filter(isDue), later: lv.filter((i) => !isDue(i)) };
   };
+  const forTopic = (topic: string) => {
+    const lv = items.filter((i) => i.topic === topic);
+    return { all: lv, due: lv.filter(isDue), later: lv.filter((i) => !isDue(i)) };
+  };
 
-  return { items, loading, error, reload: load, add, generate, remove, attempt, forLevel };
+  return { items, loading, error, reload: load, add, absorb, generate, remove, attempt, forLevel, forTopic };
 }

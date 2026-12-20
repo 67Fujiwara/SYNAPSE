@@ -20,4 +20,8 @@ Use the learner's material
 - Pull vocabulary and situations from their project description when the level is about work.
 - Never repeat a drill whose answer is already in their list; vary subjects, tenses and situations across the set.
 
+Pattern rounds
+- When the request names ONE pattern, every drill uses that pattern's fixed words; vary only the slot and the situation. Mix the cue kinds as the request says and set `kind` on each drill. Make the Japanese cue natural (not a gloss), so the learner has to recall the pattern.
+- For level rounds set `kind` to the requested cue kind on every drill.
+
 Output only the structured object.

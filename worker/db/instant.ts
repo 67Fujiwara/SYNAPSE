@@ -189,11 +189,13 @@ export async function instantStats(db: D1Database, nowIso: string): Promise<Inst
 }
 
 /** Material for the generator: the learner's own corrections, latest My Work scenario, and what they already have. */
-export async function instantMaterials(db: D1Database, level: number) {
+export async function instantMaterials(db: D1Database, level: number, topic?: string) {
   const [reviews, scenario, existing] = await Promise.all([
     db.prepare('SELECT corrections, better_phrases FROM reviews ORDER BY created_at DESC LIMIT 6').all<{ corrections: string; better_phrases: string }>(),
     db.prepare("SELECT scenario FROM sessions WHERE mode = 'mywork' AND scenario IS NOT NULL AND scenario != '' ORDER BY ended_at DESC LIMIT 1").first<{ scenario: string }>(),
-    db.prepare('SELECT answer FROM instant_items WHERE level = ? ORDER BY created_at DESC LIMIT 40').bind(level).all<{ answer: string }>(),
+    topic
+      ? db.prepare('SELECT answer FROM instant_items WHERE topic = ? ORDER BY created_at DESC LIMIT 40').bind(topic).all<{ answer: string }>()
+      : db.prepare('SELECT answer FROM instant_items WHERE level = ? ORDER BY created_at DESC LIMIT 40').bind(level).all<{ answer: string }>(),
   ]);
   const fixes: string[] = [];
   const phrases: string[] = [];

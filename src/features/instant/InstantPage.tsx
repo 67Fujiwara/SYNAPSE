@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Sparkles, X, Zap } from 'lucide-react';
+import { Plus, Sparkles, Volume2, X, Zap } from 'lucide-react';
 import type { InstantItem } from '@shared/types';
-import { INSTANT_MASTER_COUNT, LEVELS, type InstantLevel, type LevelSpec } from '@shared/instant';
+import { INSTANT_MASTER_COUNT, LEVELS, levelSpec, type InstantLevel, type LevelSpec } from '@shared/instant';
+import { PATTERN_GROUPS, PATTERN_TOPIC_PREFIX, PATTERNS, patternsOfTheDay, type Pattern, type PatternGroup } from '@shared/patterns';
+import { localDate } from '@/lib/util';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Switch } from '@/components/ui/Switch';
@@ -15,6 +17,7 @@ import { useSettings } from '@/features/settings/SettingsProvider';
 import { makeSynthesizer } from '@/lib/speech/factory';
 import { primeMic } from '@/lib/speech/server-recognizer';
 import { useServerStt } from '@/features/conversation/useServerStt';
+import { api } from '@/lib/api/client';
 
 const ROUND_SIZE = 10;
 const RELAX_KEY = 'synapse.instant.relaxed';
@@ -69,6 +72,10 @@ export function InstantPage() {
     }
   };
   const [open, setOpen] = useState<InstantLevel | null>(null);
+  const [openPattern, setOpenPattern] = useState<string | null>(null);
+  const [patternQuery, setPatternQuery] = useState('');
+  const [roundTitle, setRoundTitle] = useState<string | null>(null);
+  const today = useMemo(() => patternsOfTheDay(localDate()), []);
 
   const setRelaxed = (v: boolean) => {
     setRelaxedState(v);
@@ -129,6 +136,56 @@ export function InstantPage() {
     }
   };
 
+  const generatePattern = async (p: Pattern) => {
+    setBusy(`pat:${p.id}`);
+    setNote(t('instant.generating'));
+    try {
+      const n = await deck.generate(p.level, undefined, p);
+      setNote(n ? t('instant.added', { n }) : t('instant.nothingNew'));
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** A round on one pattern; with no drills yet, 10 are generated first (needs the API). */
+  const startPattern = async (p: Pattern) => {
+    if (engine === 'server') primeMic();
+    synth.unlock();
+    let { due, later } = deck.forTopic(PATTERN_TOPIC_PREFIX + p.id);
+    if (due.length + later.length === 0) {
+      setBusy(`pat:${p.id}`);
+      setNote(t('instant.generating'));
+      try {
+        const added = await api.generateInstant(p.level, 10, undefined, p);
+        deck.absorb(added);
+        due = added;
+        later = [];
+        setNote(null);
+      } catch (e) {
+        setNote(e instanceof Error ? e.message : String(e));
+        return;
+      } finally {
+        setBusy(null);
+      }
+    }
+    const items = buildRound(due, later);
+    if (items.length === 0) return;
+    setRoundTitle(`${p.nameJa} · ${p.frame}`);
+    setRound({ spec: levelSpec(p.level), items });
+  };
+
+  const playExample = (text: string) => {
+    synth.unlock();
+    void synth.speak(text, { rate: settings.rate, voice: settings.voice });
+  };
+
+  const patternRows = useMemo(() => {
+    const q = patternQuery.trim().toLowerCase();
+    return PATTERNS.filter((p) => !q || p.frame.toLowerCase().includes(q) || p.nameJa.includes(q) || p.examples.some((e) => e.toLowerCase().includes(q)));
+  }, [patternQuery]);
+
   if (deck.error === 'token') {
     return (
       <Card className="flex items-center justify-between">
@@ -145,13 +202,13 @@ export function InstantPage() {
       <div className="mx-auto w-full max-w-2xl">
         <div className="mb-4 flex items-center justify-between">
           <h1 className="font-display text-2xl font-semibold">
-            {t('instant.title')} <span className="text-base font-normal text-ink-2">· {t(`instant.level.${round.spec.level}`)}</span>
+            {t('instant.title')} <span className="text-base font-normal text-ink-2">· {roundTitle ?? t(`instant.level.${round.spec.level}`)}</span>
           </h1>
-          <button onClick={() => setRound(null)} className="text-ink-3 hover:text-ink" aria-label={t('common.close')}>
+          <button onClick={() => { setRound(null); setRoundTitle(null); }} className="text-ink-3 hover:text-ink" aria-label={t('common.close')}>
             <X />
           </button>
         </div>
-        <Drill key={round.items.map((i) => i.id).join(',')} items={round.items} spec={round.spec} extraSec={relaxed ? RELAX_SEC : 0} repeatTarget={repeatTarget} synth={synth} onAttempt={deck.attempt} onExit={() => setRound(null)} />
+        <Drill key={round.items.map((i) => i.id).join(',')} items={round.items} spec={round.spec} extraSec={relaxed ? RELAX_SEC : 0} repeatTarget={repeatTarget} synth={synth} onAttempt={deck.attempt} onExit={() => { setRound(null); setRoundTitle(null); }} />
       </div>
     );
   }
@@ -266,6 +323,83 @@ export function InstantPage() {
           })}
         </div>
       )}
+      {/* ---- 型で練習 ---------------------------------------------------------------- */}
+      <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-display text-xl font-semibold">{t('instant.patterns')}</h2>
+          <p className="mt-1 text-sm text-ink-2">{t('instant.patterns.sub')}</p>
+        </div>
+        <input type="search" value={patternQuery} onChange={(e) => setPatternQuery(e.target.value)} placeholder={t('instant.patterns.search')} className="h-9 w-56 text-sm" aria-label={t('instant.patterns.search')} />
+      </div>
+      {!patternQuery && (
+        <Card className="flex flex-wrap items-center gap-2">
+          <span className="text-xs uppercase tracking-wide text-accent">{t('instant.patterns.today')}</span>
+          {today.map((p) => (
+            <Button key={p.id} size="sm" variant="outline" onClick={() => void startPattern(p)} disabled={busy !== null}>
+              <Zap size={14} /> {p.frame}
+            </Button>
+          ))}
+        </Card>
+      )}
+      {(Object.keys(PATTERN_GROUPS) as PatternGroup[]).map((g) => {
+        const rows = patternRows.filter((p) => p.group === g);
+        if (rows.length === 0) return null;
+        return (
+          <Card key={g} className="flex flex-col gap-1 p-3">
+            <h3 className="px-2 pb-1 font-display text-sm font-semibold text-ink-2">{PATTERN_GROUPS[g]}</h3>
+            <ul className="divide-y divide-line/70">
+              {rows.map((p) => {
+                const { all, due } = deck.forTopic(PATTERN_TOPIC_PREFIX + p.id);
+                const mastered = all.filter((i) => i.masteredCount >= INSTANT_MASTER_COUNT).length;
+                const isOpen = openPattern === p.id;
+                return (
+                  <li key={p.id} className="py-1.5" data-pattern={p.id}>
+                    <div className="flex flex-wrap items-center gap-2 px-2">
+                      <button onClick={() => setOpenPattern(isOpen ? null : p.id)} className="min-w-0 flex-1 text-left" aria-expanded={isOpen}>
+                        <span className="font-medium">{p.frame}</span>
+                        <span className="ml-2 text-sm text-ink-2">{p.nameJa}</span>
+                        <span className="ml-2 text-xs tabular-nums text-ink-3">
+                          Lv{p.level}
+                          {all.length > 0 && ` · ${t('instant.counts', { due: due.length, total: all.length, mastered })}`}
+                        </span>
+                      </button>
+                      <Button size="sm" onClick={() => void startPattern(p)} disabled={busy !== null}>
+                        <Zap size={14} /> {busy === `pat:${p.id}` ? t('instant.generating') : t('instant.start')}
+                      </Button>
+                    </div>
+                    {isOpen && (
+                      <div className="mt-2 flex flex-col gap-2 rounded-lg bg-surface-2/50 px-3 py-2 text-sm">
+                        {p.noteJa && <p className="text-ink-2">{p.noteJa}</p>}
+                        <ul className="flex flex-col gap-1">
+                          {p.examples.map((e) => (
+                            <li key={e} className="flex items-center gap-2">
+                              <button onClick={() => playExample(e)} className="shrink-0 text-ink-3 hover:text-accent" aria-label={t('instant.listen')}>
+                                <Volume2 size={14} />
+                              </button>
+                              <span>{e}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        {p.paraphrase && p.paraphrase.length > 0 && (
+                          <p className="text-xs text-ink-3">
+                            {t('instant.patterns.paraphrase')}: {p.paraphrase.join(' / ')}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button size="sm" variant="outline" onClick={() => void generatePattern(p)} disabled={busy !== null}>
+                            <Sparkles size={14} /> {t('instant.generate')}
+                          </Button>
+                          <span className="text-xs text-ink-3">{t('instant.patterns.how')}</span>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </Card>
+        );
+      })}
       {note && <p className="text-xs text-ink-3">{note}</p>}
       {deck.error && deck.error !== 'token' && <p className="text-sm text-danger">{deck.error}</p>}
     </div>

@@ -445,6 +445,8 @@ const InstantSchema = z.object({
   items: z
     .array(
       z.object({
+        /** Pattern rounds mix cue kinds; level rounds ignore this and use the level's kind. */
+        kind: z.enum(['sentence', 'transform', 'situation']),
         cue: z.string(),
         transform: z.string().nullable(),
         answer: z.string(),
@@ -459,14 +461,21 @@ const InstantSchema = z.object({
 
 /** Generate a fresh set of drills for one level from the learner's own material. */
 app.post('/api/instant/generate', async (c) => {
-  const b = (await c.req.json()) as { level?: number; count?: number; focus?: string; model?: string };
+  const b = (await c.req.json()) as { level?: number; count?: number; focus?: string; model?: string; pattern?: PatternReq };
   if (!isLevel(b.level)) return c.json({ error: 'level 1..5 required' }, 400);
   const spec = levelSpec(b.level);
   const count = Math.max(3, Math.min(15, Number(b.count) || 10));
-  const m = await instantMaterials(c.env.DB, b.level);
+  const pat = b.pattern && typeof b.pattern.id === 'string' && typeof b.pattern.frame === 'string' ? b.pattern : null;
+  const m = await instantMaterials(c.env.DB, b.level, pat ? `pattern:${pat.id.slice(0, 20)}` : undefined);
   const lines = [
     `LEVEL ${spec.level}: ${spec.brief}`,
-    `Cue kind: ${spec.cueKind}. Answer length: ${spec.words[0]}–${spec.words[1]} words. Produce exactly ${count} drills.`,
+    pat
+      ? [
+          `PATTERN ROUND. Every drill practises this one pattern: "${pat.frame.slice(0, 80)}" (${(pat.nameJa ?? '').slice(0, 60)}).${pat.noteJa ? ` Note: ${pat.noteJa.slice(0, 160)}` : ''}`,
+          `Examples from the lesson:\n- ${(pat.examples ?? []).slice(0, 8).map((e) => String(e).slice(0, 120)).join('\n- ')}`,
+          `Produce exactly ${count} drills, mixed like this: about 60% kind "sentence" (a natural Japanese sentence whose English answer uses the pattern with a NEW slot: everyday life and the learner's engineering work), 20% kind "situation" (Japanese description of when to use the pattern; answer uses it; keywords = the pattern's fixed words), 20% kind "transform" only if the pattern has paraphrase targets (cue = an English sentence in one of the equivalent frames, transform = 「${pat.frame.replace(/"/g, '')} で」, answer = the same meaning in this pattern).${(pat.paraphrase ?? []).length ? ` Equivalent frames: ${(pat.paraphrase ?? []).slice(0, 6).map((x) => `"${String(x).slice(0, 60)}"`).join(', ')}.` : ' No paraphrase targets: use kinds sentence and situation only.'} Keep the pattern's exact words in every answer (contractions as in the lesson: wanna / gonna / gotta where the pattern says so). Answer length ${spec.words[0]}–${spec.words[1]} words.`,
+        ].join('\n')
+      : `Cue kind: ${spec.cueKind}. Answer length: ${spec.words[0]}–${spec.words[1]} words. Produce exactly ${count} drills, all of kind "${spec.cueKind}".`,
     b.focus?.trim() ? `Focus requested by the learner: ${b.focus.trim().slice(0, 300)}` : '',
     m.scenario ? `Learner's current project (My Work scenario):\n${m.scenario}` : '',
     m.fixes.length ? `Sentences a coach corrected for this learner (drill these patterns):\n- ${m.fixes.join('\n- ')}` : '',
@@ -489,21 +498,33 @@ app.post('/api/instant/generate', async (c) => {
     throw e;
   }
   if (!parsed) return c.json({ error: 'Drills could not be generated.' }, 502);
-  const items: NewInstantItem[] = parsed.items.map((it) => ({
-    level: spec.level,
-    cueKind: spec.cueKind,
-    cue: it.cue,
-    transform: spec.cueKind === 'transform' ? it.transform || null : null,
-    answer: it.answer,
-    alternatives: it.alternatives,
-    keywords: spec.cueKind === 'situation' ? it.keywords : [],
-    hint: it.hint || null,
-    topic: it.topic || null,
-    source: 'ai',
-  }));
+  const items: NewInstantItem[] = parsed.items.map((it) => {
+    const kind = pat ? it.kind : spec.cueKind;
+    return {
+      level: spec.level,
+      cueKind: kind,
+      cue: it.cue,
+      transform: kind === 'transform' ? it.transform || null : null,
+      answer: it.answer,
+      alternatives: it.alternatives,
+      keywords: kind === 'situation' ? it.keywords : [],
+      hint: it.hint || (pat ? `型: ${pat.frame}` : null),
+      topic: pat ? `pattern:${pat.id.slice(0, 20)}` : it.topic || null,
+      source: 'ai',
+    };
+  });
   const ids = items.map(() => crypto.randomUUID());
   return c.json(await addInstantItems(c.env.DB, items, ids, new Date().toISOString()));
 });
+
+interface PatternReq {
+  id: string;
+  frame: string;
+  nameJa?: string;
+  noteJa?: string;
+  examples?: string[];
+  paraphrase?: string[];
+}
 
 const INSTANT_PASS_XP = 2;
 app.post('/api/instant/attempts', async (c) => {

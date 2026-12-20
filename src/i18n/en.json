@@ -369,5 +369,12 @@
   "talk.note.undo": "OK — that last exchange is undone. Say it again.",
   "talk.note.retry": "OK — dropped that. Say it again.",
   "talk.note.skip": "OK — asking something else.",
-  "talk.voiceHint": "Voice: “retry” undoes your last turn, “next question” asks for a different one."
+  "talk.voiceHint": "Voice: “retry” undoes your last turn, “next question” asks for a different one.",
+  "instant.patterns": "Patterns",
+  "instant.patterns.sub": "55 patterns from the two videos. Listen to the examples, then drill: swap the slot (Japanese → English), use it in a situation, and say the same thing with this pattern.",
+  "instant.patterns.search": "Search patterns (frame, Japanese, example)",
+  "instant.patterns.today": "Today's three",
+  "instant.patterns.paraphrase": "Same meaning, other frames",
+  "instant.patterns.how": "Start makes 10 drills for this pattern from your work and daily life (AI); Make 10 adds more.",
+  "instant.pattern.frame": "Pattern"
 }

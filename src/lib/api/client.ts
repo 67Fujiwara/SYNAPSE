@@ -1,5 +1,6 @@
 import type { ChatEvent, ChatRequest, ExportBundle, InstantItem, NewInstantItem, NewShadowItem, ProgressResponse, RecordingMeta, Review, ReviewSummary, SessionPayload, Settings, ShadowItem, ShadowMode, StatsResponse, Turn, WordInfo } from '@shared/types';
 import { localDate } from '../util';
+import type { Pattern } from '@shared/patterns';
 
 const TOKEN_KEY = 'synapse.token';
 
@@ -88,8 +89,8 @@ export const api = {
   // Phase 4
   instantItems: (level?: number) => request<InstantItem[]>(`/api/instant/items${level ? `?level=${level}` : ''}`),
   addInstantItems: (items: NewInstantItem[]) => request<InstantItem[]>('/api/instant/items', { method: 'POST', body: JSON.stringify({ items }) }),
-  generateInstant: (level: number, count = 10, focus?: string) =>
-    request<InstantItem[]>('/api/instant/generate', { method: 'POST', body: JSON.stringify({ level, count, focus }) }),
+  generateInstant: (level: number, count = 10, focus?: string, pattern?: Pattern) =>
+    request<InstantItem[]>('/api/instant/generate', { method: 'POST', body: JSON.stringify({ level, count, focus, pattern }) }),
   deleteInstantItem: (id: string) => request<{ ok: boolean }>(`/api/instant/items/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   instantAttempt: (a: { itemId: string; score: number; latencySec: number; heard: string; passed: boolean; timedOut: boolean }) =>
     request<{ item: InstantItem; bonusXp: number }>('/api/instant/attempts', { method: 'POST', body: JSON.stringify(a) }),
