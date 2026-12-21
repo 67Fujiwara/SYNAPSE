@@ -60,9 +60,12 @@ export async function getProgress(db: D1Database, today: string): Promise<Progre
 
   const [daily, active, totals, bonus, recentRows, modeRows, shadowAgg, mastered, weekRows, shadowWeek, challenge] = await Promise.all([
     db.prepare('SELECT * FROM daily_stats WHERE date >= ? AND date <= ? ORDER BY date').bind(from, today).all<DailyRow>(),
-    db.prepare('SELECT date FROM daily_stats WHERE sessions > 0 AND date <= ? ORDER BY date DESC LIMIT 1000').bind(today).all<{ date: string }>(),
+    db.prepare('SELECT date FROM daily_stats WHERE (sessions > 0 OR speaking_sec > 0) AND date <= ? ORDER BY date DESC LIMIT 1000').bind(today).all<{ date: string }>(),
     db
-      .prepare('SELECT COUNT(*) AS sessions, COALESCE(SUM(speaking_sec),0) AS speaking_sec, COALESCE(SUM(words),0) AS words, COALESCE(SUM(xp),0) AS xp FROM sessions')
+      .prepare(`SELECT (SELECT COUNT(*) FROM sessions) AS sessions,
+                COALESCE((SELECT SUM(speaking_sec) FROM daily_stats),0) AS speaking_sec,
+                COALESCE((SELECT SUM(words) FROM daily_stats),0) AS words,
+                COALESCE((SELECT SUM(xp) FROM sessions),0) AS xp`)
       .first<{ sessions: number; speaking_sec: number; words: number; xp: number }>(),
     db.prepare('SELECT COALESCE(SUM(bonus_xp),0) AS bonus FROM daily_stats').first<{ bonus: number }>(),
     db.prepare('SELECT * FROM sessions ORDER BY ended_at DESC LIMIT 30').all<Parameters<typeof rowToSession>[0]>(),

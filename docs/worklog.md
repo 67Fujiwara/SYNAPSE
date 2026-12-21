@@ -371,3 +371,30 @@
   作った組は下に行で並び（練習回数順）、件数と「始める」
 - 検証: `patterns.mjs` に組み合わせの流れを追加（b8 + b10 を選ぶ → 生成のリクエストに 2 つ入る → お題に両方の型 → 採点 → 行に件数）。
   Worker は `patterns` 付きをモデル呼び出しまで通す
+
+## 2026-12-21 — ダッシュボードの「直近 7 日の発話分数」が 0 のまま
+
+- 症状: 練習しているのにホームのグラフが全日 0。右上の合計（9 セッション · 3 分 · 214 語）だけ数字が出ていた
+- 原因: `daily_stats`（グラフ・連続日数・今日の目標の元）に書いていたのは **会話セッションの保存 (`saveSession`) だけ**。
+  瞬間英作文の回答・リピート、シャドーイングの試行は `instant_attempts` / `shadow_attempts` に残るだけで、日次の発話秒数・語数には
+  一切足していなかった。合計の行も `sessions` テーブル（会話のみ、全期間）から出していた。グラフは「壊れている」のではなく
+  「会話しか数えていなかった」
+- 直し（Worker）: `worker/db/daily.ts` に `addPractice(db, date, sec, words)`（`daily_stats` の `speaking_sec` / `words` に加算、
+  セッション数は増やさない。1 回の寄与は 120 秒・2000 語で頭打ち）。
+  `/api/instant/attempts` は `durationSec`（話し始め → 確定の秒数）を受け取り、聞き取った語数と一緒に足す。
+  `/api/shadow/attempts` は既に受けていた `durationSec` と お題の語数を足す。
+  新設 `POST /api/practice { sec, words }` はドリルのリピート分（試行としては記録しないもの）
+- 直し（画面）: `Drill.tsx` の `finalize` が `durationSec` を送る。リピートは数えたときに「前のリピートからの経過（1 回 6 秒まで）」と
+  「答えの語数 × 回数」を貯め、次の問題へ進むとき / 結果画面で retry したときに `onPractice` で 1 回だけ送る（`InstantPage` → `api.practice`）
+- 連続日数・活動日は `sessions > 0` ではなく **`sessions > 0 OR speaking_sec > 0`**（`stats.ts` / `progress.ts`）。
+  会話をしなかった日もドリルかシャドーイングをしていれば途切れない。合計の分・語数は `daily_stats` の合計に変えた
+  （セッション数だけ会話の回数のまま。ラベルを「会話 N 回 · 合計 M 分 · W 語」に）。グラフの下に「会話・シャドーイング・瞬間英作文で
+  実際に話した時間の合計」の注記
+- 検証: ローカル Worker に curl で 回答 4.26 秒 + シャドーイング 5.5 秒 → 今日の `speakingSec` +9.8 / `words` +16、`/api/practice` の
+  99999 秒は 120 秒で頭打ち・負の語数は 0。会話 0 回の日が `streak` に入る（1 → 2）。
+  `instant_live.mjs` に「試行が秒数を運ぶ / リピート 3 回で `/api/practice` が語数 15・6 秒以内で 1 回飛ぶ」を追加して通過。
+  `instant.mjs` / `instant_server.mjs` / `personas2 shadowing` 通過。vitest 73 件（`daily.test.ts` 追加）
+- テストの保守: 型の練習で作った Lv1 の問題（transform / situation）が混ざると最初のお題の見出しが「Japanese → English」ではなくなり、
+  3 本の instant スイートが運次第で落ちていた。ラウンドの開始は「Quit round」で待つ。`instant.mjs` の「AI で 10 問作る」は
+  型・組み合わせのカードにも同じボタンができたので `.first()`、Lv1 の件数は 13 件になったので正規表現を緩めた
+- 既存のデータへの影響: 過去のドリル・シャドーイングの分は遡って入らない（試行には秒数はあるが日付の付け直しはしない）。今日以降から反映

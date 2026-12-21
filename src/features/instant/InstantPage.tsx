@@ -271,7 +271,7 @@ export function InstantPage() {
             <X />
           </button>
         </div>
-        <Drill key={round.items.map((i) => i.id).join(',')} items={round.items} spec={round.spec} extraSec={relaxed ? RELAX_SEC : 0} repeatTarget={repeatTarget} synth={synth} onAttempt={deck.attempt} onExit={() => { setRound(null); setRoundTitle(null); }} />
+        <Drill key={round.items.map((i) => i.id).join(',')} items={round.items} spec={round.spec} extraSec={relaxed ? RELAX_SEC : 0} repeatTarget={repeatTarget} synth={synth} onAttempt={deck.attempt} onPractice={(p) => void api.practice(p).catch(() => {})} onExit={() => { setRound(null); setRoundTitle(null); }} />
       </div>
     );
   }

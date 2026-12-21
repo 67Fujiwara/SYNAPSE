@@ -92,8 +92,10 @@ export const api = {
   generateInstant: (level: number, count = 10, focus?: string, pattern?: Pattern, patterns?: Pattern[]) =>
     request<InstantItem[]>('/api/instant/generate', { method: 'POST', body: JSON.stringify({ level, count, focus, pattern, patterns }) }),
   deleteInstantItem: (id: string) => request<{ ok: boolean }>(`/api/instant/items/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  instantAttempt: (a: { itemId: string; score: number; latencySec: number; heard: string; passed: boolean; timedOut: boolean }) =>
+  instantAttempt: (a: { itemId: string; score: number; latencySec: number; heard: string; passed: boolean; timedOut: boolean; durationSec: number }) =>
     request<{ item: InstantItem; bonusXp: number }>('/api/instant/attempts', { method: 'POST', body: JSON.stringify(a) }),
+  /** Spoken practice outside an attempt (drill repeats): adds to the day's minutes and words. */
+  practice: (p: { sec: number; words: number }) => request<{ ok: true }>('/api/practice', { method: 'POST', body: JSON.stringify(p) }),
   // Phase 3
   progress: () => request<ProgressResponse>('/api/progress'),
   missionDone: () => request<{ ok: boolean; newly: boolean; bonusXp: number }>('/api/missions/done', { method: 'POST', body: '{}' }),

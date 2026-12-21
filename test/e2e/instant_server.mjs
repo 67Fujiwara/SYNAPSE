@@ -43,7 +43,7 @@ page = await ctx.newPage();
 await page.goto('http://127.0.0.1:5173/instant');
 await page.waitForTimeout(1000);
 await page.locator('button:has-text("Start")').first().click();
-await page.waitForSelector('text=Japanese → English');
+await page.waitForSelector('text=Quit round'); // the cue header varies by kind (Japanese → English / Transform / Situation)
 const t0 = Date.now();
 const seen = new Set();
 for (let i = 0; i < 60; i++) {

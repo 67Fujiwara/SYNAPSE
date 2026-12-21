@@ -47,7 +47,7 @@ console.log('counts after starter:', body.match(/\d+ due · \d+ drills · \d+ au
 
 // Start level 1
 await page.locator('button:has-text("Start")').first().click();
-await page.waitForSelector('text=Japanese → English');
+await page.waitForSelector('text=Quit round'); // the cue header varies by kind (Japanese → English / Transform / Situation)
 await page.waitForTimeout(400);
 const cue = await page.textContent('.font-display.text-2xl.font-medium');
 const ans = byCue.get(cue.trim()) ?? 'I have two meetings today';
@@ -88,11 +88,11 @@ await page.screenshot({ path: `${OUT}/54-summary.png`, fullPage: true });
 await page.locator('button:has-text("Back to levels")').click();
 await page.waitForSelector('text=Instant composition');
 body = await page.textContent('body');
-console.log('level 1 counts after round:', body.match(/\d+ due · 10 drills · \d+ automatic/)?.[0]);
+console.log('level 1 counts after round:', body.match(/\d+ due · \d+ drills · \d+ automatic/)?.[0]);
 
 // AI generate on level 3 (mocked)
 await page.locator('button:has-text("Drills")').nth(2).click();
-await page.locator('button:has-text("Make 10 with AI")').click();
+await page.locator('button:has-text("Make 10 with AI")').first().click();
 await page.waitForSelector('text=Added 2 drills');
 console.log('generate: added 2, listed:', /This is a generated sentence/.test(await page.textContent('body')));
 

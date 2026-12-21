@@ -70,11 +70,13 @@ export async function getStats(db: D1Database, today: string, days = 7): Promise
       .bind(from, today)
       .all<DailyRow>(),
     db
-      .prepare('SELECT date FROM daily_stats WHERE sessions > 0 AND date <= ? ORDER BY date DESC LIMIT 400')
+      .prepare('SELECT date FROM daily_stats WHERE (sessions > 0 OR speaking_sec > 0) AND date <= ? ORDER BY date DESC LIMIT 400')
       .bind(today)
       .all<{ date: string }>(),
     db
-      .prepare('SELECT COUNT(*) AS sessions, COALESCE(SUM(speaking_sec),0) AS speaking_sec, COALESCE(SUM(words),0) AS words FROM sessions')
+      .prepare(`SELECT (SELECT COUNT(*) FROM sessions) AS sessions,
+                COALESCE((SELECT SUM(speaking_sec) FROM daily_stats),0) AS speaking_sec,
+                COALESCE((SELECT SUM(words) FROM daily_stats),0) AS words`)
       .first<{ sessions: number; speaking_sec: number; words: number }>(),
     listSessions(db, 5),
   ]);

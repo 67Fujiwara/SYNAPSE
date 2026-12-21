@@ -23,6 +23,8 @@ type MicStatus = 'idle' | 'speaking' | 'transcribing';
 /** Grace given back when a noise burst ate the clock. */
 const NOISE_GRACE_SEC = 1.5;
 /** PC: how long to wait for Whisper after Chrome heard a (non-passing) sentence before judging on Chrome's text. */
+/** One repeat is credited with at most this many seconds of speaking (the rest was a pause). */
+const REPEAT_MAX_SEC = 6;
 const LIVE_WAIT_MS = 2500;
 
 export interface RoundEntry {
@@ -45,6 +47,7 @@ export function Drill({
   spec,
   extraSec,
   repeatTarget,
+  onPractice,
   synth,
   onAttempt,
   onExit,
@@ -55,6 +58,8 @@ export function Drill({
   extraSec: number;
   /** How many clean repeats of the model answer move on to the next cue (1–3). */
   repeatTarget: number;
+  /** Spoken practice in the repeat phase (seconds, words): the day's totals should count it. */
+  onPractice?: (p: { sec: number; words: number }) => void;
   /** Created and unlocked by the page inside the tap that started the round (iOS). */
   synth: Synthesizer;
   onAttempt: (a: AttemptInput) => Promise<{ item: InstantItem; bonusXp: number }>;
@@ -118,6 +123,10 @@ export function Drill({
   const tick = useRef<number | null>(null);
   const playingRef = useRef(false);
   const repeatsRef = useRef(0);
+  // Repeat-phase practice: when the last repeat was counted (performance.now) and what has been spoken since the cue.
+  const repeatMark = useRef(0);
+  const practiceSec = useRef(0);
+  const practiceWords = useRef(0);
   const logRef = useRef<RoundEntry[]>([]);
 
   const recognizer: Recognizer = useMemo(() => {
@@ -189,6 +198,7 @@ export function Drill({
       } finally {
         playingRef.current = false;
         setPlaying(false);
+        repeatMark.current = performance.now();
         if (liveRec && phaseRef.current === 'result') {
           // Whisper stays muted for the repeat phase; the live engine takes over until Next.
           liveBuf.current = '';
@@ -217,11 +227,27 @@ export function Drill({
         if (count > 0) {
           repeatsRef.current = Math.min(repeatTarget, have + count);
           setRepeats(repeatsRef.current);
+          // Credit the time since the previous repeat (capped: thinking pauses are not speaking).
+          const now = performance.now();
+          const since = repeatMark.current ? (now - repeatMark.current) / 1000 : 0;
+          practiceSec.current += Math.min(REPEAT_MAX_SEC * count, Math.max(0, since));
+          practiceWords.current += count * itemRef.current.answer.trim().split(/\s+/).filter(Boolean).length;
+          repeatMark.current = now;
         }
       } else liveBuf.current = text; // partial (Chrome splits one sentence into pieces): keep collecting
     },
     [repeatTarget],
   );
+
+  /** Report the repeat phase's speaking to the server once, when the screen is left. */
+  const flushPractice = useCallback(() => {
+    const sec = Math.round(practiceSec.current * 10) / 10;
+    const words = practiceWords.current;
+    practiceSec.current = 0;
+    practiceWords.current = 0;
+    repeatMark.current = 0;
+    if ((sec > 0 || words > 0) && onPractice) onPractice({ sec, words });
+  }, [onPractice]);
 
   /** "Retry": wipe what was heard so far (and the clip Whisper is recording) and listen afresh. */
   const resetAnswer = useCallback(() => {
@@ -235,6 +261,7 @@ export function Drill({
       recognizer.discardClip();
       setMic('idle');
     } else if (p === 'result') {
+      flushPractice(); // what was already repeated still counts as speaking
       liveBuf.current = '';
       setRepeatLive('');
       setRepeatLog([]);
@@ -243,7 +270,7 @@ export function Drill({
     } else return;
     flash(t('instant.retry.ok'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recognizer, t]);
+  }, [recognizer, t, flushPractice]);
 
   /** Score what was heard (or a timeout), save it, and read the model answer once. */
   const finalize = useCallback(
@@ -253,6 +280,8 @@ export function Drill({
       setMic('idle');
       const cur = itemRef.current;
       const lat = speechAt.current ? (speechAt.current - t0.current) / 1000 : limitSec;
+      // Speaking time of the answer: from speech start to now (silence tail included, bounded by the clock).
+      const spoken = speechAt.current ? Math.max(0, (performance.now() - speechAt.current) / 1000) : 0;
       const r = scoreAnswer(cur, text);
       const passed = !isTimeout && r.passed;
       setResult(r);
@@ -265,7 +294,7 @@ export function Drill({
       setPhaseBoth('result');
       let mastered = cur.masteredCount;
       try {
-        const res = await onAttempt({ itemId: cur.id, score: isTimeout ? 0 : r.score, latencySec: Math.round(lat * 100) / 100, heard: text, passed, timedOut: isTimeout });
+        const res = await onAttempt({ itemId: cur.id, score: isTimeout ? 0 : r.score, latencySec: Math.round(lat * 100) / 100, heard: text, passed, timedOut: isTimeout, durationSec: Math.round(spoken * 10) / 10 });
         mastered = res.item.masteredCount;
         if (res.bonusXp) setXp((x) => x + res.bonusXp);
       } catch (e) {
@@ -336,6 +365,7 @@ export function Drill({
   const nextRef = useRef<() => void>(() => {});
   const next = useCallback(() => {
     if (phaseRef.current !== 'result') return;
+    flushPractice();
     synth.cancel();
     // Whatever is being said right now belongs to this screen, not the next cue.
     recognizer.discardClip();
@@ -353,7 +383,7 @@ export function Drill({
     itemRef.current = items[n];
     setIdx(n);
     showCue();
-  }, [idx, items, recognizer, liveRec, showCue, synth]);
+  }, [idx, items, recognizer, liveRec, showCue, synth, flushPractice]);
 
   nextRef.current = next;
 

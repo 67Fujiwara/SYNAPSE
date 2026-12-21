@@ -18,6 +18,7 @@ import { looksHallucinated, lowConfidence } from '../shared/hallucination';
 import { AURA_VOICE_IDS } from '../shared/voices';
 import { deleteAll, getSession, listSessions, saveSession } from './db/sessions';
 import { getStats } from './db/stats';
+import { addPractice, countWords } from './db/daily';
 import { getSettings, putSettings } from './db/settings';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -411,7 +412,10 @@ app.post('/api/shadow/attempts', async (c) => {
     mode: b.mode ?? 'shadow',
     durationSec: Number((b as { durationSec?: number }).durationSec) || 0,
   });
-  return item ? c.json(item) : c.json({ error: 'not found' }, 404);
+  if (!item) return c.json({ error: 'not found' }, 404);
+  // Shadowing is speaking too: the day's minutes/words (dashboard chart, streak) include it.
+  await addPractice(c.env.DB, localDate(c), Number((b as { durationSec?: number }).durationSec) || 0, countWords(item.text));
+  return c.json(item);
 });
 
 // --- Instant composition (Phase 4) -------------------------------------------------
@@ -539,7 +543,7 @@ interface PatternReq {
 
 const INSTANT_PASS_XP = 2;
 app.post('/api/instant/attempts', async (c) => {
-  const b = (await c.req.json()) as { itemId?: string; score?: number; latencySec?: number; heard?: string; passed?: boolean; timedOut?: boolean };
+  const b = (await c.req.json()) as { itemId?: string; score?: number; latencySec?: number; heard?: string; passed?: boolean; timedOut?: boolean; durationSec?: number };
   if (!b.itemId || typeof b.score !== 'number') return c.json({ error: 'itemId and score required' }, 400);
   const passed = Boolean(b.passed);
   const item = await recordInstantAttempt(c.env.DB, {
@@ -553,8 +557,19 @@ app.post('/api/instant/attempts', async (c) => {
     timedOut: Boolean(b.timedOut),
   });
   if (!item) return c.json({ error: 'not found' }, 404);
-  if (passed) await addBonusXp(c.env.DB, localDate(c), INSTANT_PASS_XP);
+  const date = localDate(c);
+  if (passed) await addBonusXp(c.env.DB, date, INSTANT_PASS_XP);
+  // The answer itself is speaking practice: seconds spoken + words heard go into the day's totals.
+  const heard = typeof b.heard === 'string' ? b.heard : '';
+  await addPractice(c.env.DB, date, Number(b.durationSec) || 0, countWords(heard));
   return c.json({ item, bonusXp: passed ? INSTANT_PASS_XP : 0 });
+});
+
+/** Speaking practice that is not an attempt of its own (the repeat phase of a drill). */
+app.post('/api/practice', async (c) => {
+  const b = (await c.req.json()) as { sec?: number; words?: number };
+  await addPractice(c.env.DB, localDate(c), Number(b.sec) || 0, Number(b.words) || 0);
+  return c.json({ ok: true });
 });
 
 // --- Progress / missions (Phase 3) -------------------------------------------------

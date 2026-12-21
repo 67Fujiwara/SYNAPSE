@@ -44,6 +44,13 @@ await ctx.route('**/api/transcribe', async (r) => {
 });
 await fetch('http://127.0.0.1:8787/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ sttEngine: 'server', ttsEngine: 'browser', uiLang: 'en', silenceSec: 1.0, micSensitivity: 'normal' }) });
 page = await ctx.newPage();
+// Practice bookkeeping: every attempt carries the seconds spoken; the repeat phase posts its own seconds/words.
+const attemptPosts = []; const practicePosts = [];
+page.on('request', (rq) => {
+  if (rq.method() !== 'POST') return;
+  if (rq.url().endsWith('/api/instant/attempts')) attemptPosts.push(JSON.parse(rq.postData() || '{}'));
+  if (rq.url().endsWith('/api/practice')) practicePosts.push(JSON.parse(rq.postData() || '{}'));
+});
 await page.goto('http://127.0.0.1:5173/instant');
 await page.waitForTimeout(1000);
 await page.selectOption('select[aria-label="Repeats"]', '3');
@@ -56,7 +63,7 @@ const untilResult = async (ms) => { const t0 = Date.now(); while (Date.now() - t
 // ---- Cue 1: Whisper deaf throughout. Wrong sentence -> "retry" wipes it -> right sentence judged at once from Chrome's text.
 whisperDeaf = true;
 await page.locator('button:has-text("Start")').first().click();
-await page.waitForSelector('text=Japanese → English');
+await page.waitForSelector('text=Quit round'); // the cue header varies by kind (Japanese → English / Transform / Situation)
 await page.waitForTimeout(700);
 const cue1 = await cueText();
 const ans1 = answerFor(cue1);
@@ -120,6 +127,10 @@ await page.waitForTimeout(400);
 const dt4 = await untilResult(15000);
 console.log('Whisper-only answer still judged (Chrome silent):', dt4 >= 0, `(${dt4} ms)`, '| uploads', uploads);
 await page.screenshot({ path: `${OUT}/80-live-repeat.png`, fullPage: true });
+await page.waitForTimeout(400);
+const spokenOk = attemptPosts.length >= 3 && attemptPosts.every((a) => typeof a.durationSec === 'number') && attemptPosts.some((a) => a.durationSec > 0);
+const rep = practicePosts.find((p) => p.words > 0);
+console.log('attempts carry seconds spoken:', spokenOk, `(${attemptPosts.map((a) => a.durationSec).join(', ')})`, '| repeat phase posted practice (3 repeats, words > 0, sec <= 18):', Boolean(rep) && rep.words >= 3 * w.length && rep.sec <= 18, JSON.stringify(practicePosts));
 console.log('errors:', errors);
 await fetch('http://127.0.0.1:8787/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ ttsEngine: 'server' }) });
 await browser.close();

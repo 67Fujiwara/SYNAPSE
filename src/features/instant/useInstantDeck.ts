@@ -11,6 +11,8 @@ export interface AttemptInput {
   heard: string;
   passed: boolean;
   timedOut: boolean;
+  /** Seconds actually spent speaking the answer (speech start → finish). */
+  durationSec: number;
 }
 
 export function useInstantDeck() {

@@ -176,6 +176,7 @@ export function Dashboard() {
           )}
         </div>
         {stats ? <MinutesChart days={stats.days} /> : <div className="h-[180px] animate-pulse rounded-xl bg-surface-2/60" />}
+        <p className="mt-2 text-[11px] text-ink-3">{t('home.last7Note')}</p>
       </Card>
 
       <Card>
