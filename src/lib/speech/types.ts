@@ -49,6 +49,8 @@ export interface Recognizer {
   onLevel?(cb: (level: number) => void): void;
   /** Optional: tune the voice-activity detector. */
   setVad?(opts: VadOptions): void;
+  /** Optional: preview transcripts while a clip is still being spoken (server engine). Default on. */
+  setInterim?(on: boolean): void;
 }
 
 export interface SpeakOptions {

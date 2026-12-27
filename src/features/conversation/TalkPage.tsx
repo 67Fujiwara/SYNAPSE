@@ -63,15 +63,17 @@ export function TalkPage() {
   const engine = settings.sttEngine === 'server' || (!browserStt && serverStt) ? 'server' : 'browser';
   // Server TTS only when the Worker has Workers AI; otherwise the browser voice.
   const ttsEngine = settings.ttsEngine === 'server' && serverTts ? 'server' : 'browser';
-  // 'auto' = always-on mic on desktop, push-to-talk on iOS (recognition can't restart
-  // without a gesture there). The server engine has its own silence detector, so it
-  // works hands-free too.
-  const micMode: 'continuous' | 'push' = settings.micMode === 'auto' ? (isIOS() ? 'push' : 'continuous') : settings.micMode;
+  // 'auto' = always-on mic. The one exception is browser recognition on iOS, which cannot restart
+  // without a gesture; the server engine (what iPhone Chrome uses) keeps the mic stream open and
+  // has its own silence detector, so it is hands-free there too, same as on a PC.
+  const micMode: 'continuous' | 'push' =
+    settings.micMode === 'auto' ? (isIOS() && engine === 'browser' ? 'push' : 'continuous') : settings.micMode;
 
   const conv = useConversation({
     mode,
     micMode,
     micSensitivity: settings.micSensitivity,
+    liveWords: settings.liveWords,
     engine,
     saveRecordings: settings.saveRecordings,
     ttsEngine,

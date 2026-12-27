@@ -45,6 +45,8 @@ export interface ConversationConfig {
   /** Resolved mic mode ('auto' already turned into one of these by the caller). */
   micMode: 'continuous' | 'push';
   micSensitivity: MicSensitivity;
+  /** Server engine: preview transcripts while still speaking (live words on phones). */
+  liveWords: boolean;
   engine: SttEngine;
   /** Upload each of the learner's clips to R2 (server engine only). */
   saveRecordings: boolean;
@@ -125,6 +127,9 @@ export function useConversation(cfg: ConversationConfig) {
   useEffect(() => {
     recognizer.setVad?.(VAD_PRESETS[cfg.micSensitivity]);
   }, [recognizer, cfg.micSensitivity]);
+  useEffect(() => {
+    recognizer.setInterim?.(cfg.liveWords);
+  }, [recognizer, cfg.liveWords]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const synth = useMemo(() => makeSynthesizer(cfg.ttsEngine, cfg.serverVoice), [cfg.ttsEngine]);
 
@@ -358,8 +363,8 @@ export function useConversation(cfg: ConversationConfig) {
     recognizer.onResult(({ final, interim }) => {
       if (phase() !== 'listening') return; // ignore echoes of our own TTS
       if (!final && !interim && cfgRef.current.engine === 'server') {
-        // The clip held no speech (or the server dropped it): nothing to send.
-        setState((s) => ({ ...s, transcribing: false, userSpeaking: false }));
+        // The clip held no speech (or the server dropped it): nothing to send (and no preview to keep showing).
+        setState((s) => ({ ...s, interim: '', transcribing: false, userSpeaking: false }));
         if (micMode() === 'push' && !draftRef.current) {
           recognizer.stop();
           setPhase('ready');

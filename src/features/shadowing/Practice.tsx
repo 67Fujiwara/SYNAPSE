@@ -69,6 +69,9 @@ export function Practice({
   useEffect(() => {
     recognizer.setVad?.(VAD_PRESETS[settings.micSensitivity]);
   }, [recognizer, settings.micSensitivity]);
+  useEffect(() => {
+    recognizer.setInterim?.(settings.liveWords);
+  }, [recognizer, settings.liveWords]);
   /** PC with the server engine: Chrome's recognition stays on for voice commands, so "next question" works at once. */
   const cmdRec = useMemo(() => {
     if (settings.sttEngine !== 'server') return null;
@@ -206,7 +209,8 @@ export function Practice({
       if (final && handleCommand(final)) return;
       if (modeRef.current !== 'attempt') return; // command mode: anything else is ignored
       if (!final && !interim && settings.sttEngine === 'server') {
-        // Clip without speech: stop waiting instead of showing "scoring…" forever.
+        // Clip without speech: stop waiting instead of showing "scoring…" forever (and drop any preview words).
+        setHeard(heardRef.current);
         setScoring(false);
         setListening(false);
         return;

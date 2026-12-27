@@ -28,13 +28,21 @@ await ctx.addInitScript((token) => {
   window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };
 }, TOKEN);
 let uploads = 0;
+let previews = 0; // interim snapshots (the audio so far, while still speaking)
 let noise = false;
 let page;
 const contract = (s) => s.replace(/\bI am\b/g, "I'm").replace(/\bdo not\b/g, "don't").replace(/\.$/, '');
+const firstWords = (s) => s.split(' ').slice(0, 2).join(' ');
 await ctx.route('**/api/transcribe', async (r) => {
-  uploads++;
+  const interim = (r.request().postDataBuffer()?.toString('latin1') ?? '').includes('name="interim"');
   const cue = await page.textContent('.font-display.text-2xl.font-medium').catch(() => '');
   const text = noise ? '' : contract(byCue.get(cue?.trim()) ?? 'I have two meetings today');
+  if (interim) {
+    previews++;
+    await new Promise((res) => setTimeout(res, 150));
+    return r.fulfill({ json: { text: text ? firstWords(text) : '', engine: 'mock', interim: true } });
+  }
+  uploads++;
   await new Promise((res) => setTimeout(res, 400));
   await r.fulfill({ json: { text, engine: 'mock' } });
 });
@@ -46,15 +54,20 @@ await page.locator('button:has-text("Start")').first().click();
 await page.waitForSelector('text=Quit round'); // the cue header varies by kind (Japanese → English / Transform / Situation)
 const t0 = Date.now();
 const seen = new Set();
+const cue1 = (await page.textContent('.font-display.text-2xl.font-medium')).trim();
+const preview1 = firstWords(contract(byCue.get(cue1) ?? 'I have two meetings today'));
 for (let i = 0; i < 60; i++) {
   const b = await page.textContent('body');
   if (/Listening…/.test(b)) seen.add('listening');
   if (/Transcribing…/.test(b)) seen.add('transcribing');
   if (/Repeat the model answer/.test(b)) { seen.add('result'); break; }
-  await page.waitForTimeout(150);
+  // Live words (Whisper preview) while the clip is still being spoken — the phone's version of Chrome's live engine.
+  if (b.includes(preview1) && !/Repeat the model answer/.test(b)) seen.add('live');
+  await page.waitForTimeout(100);
 }
 let body = await page.textContent('body');
 console.log('cue 1 ->', [...seen].join(','), '| score', body.match(/(\d+)%/)?.[0], '| latency', body.match(/(\d\.\d)s/)?.[0], '| uploads', uploads, '| after', ((Date.now() - t0) / 1000).toFixed(1), 's');
+console.log('live words before the result (phone, no Web Speech):', seen.has('live'), `| previews ${previews}`);
 // Bursts 2..4 arrive as repeats -> log lines, dots fill, auto-advance to 2/10.
 let advanced = false;
 for (let i = 0; i < 120; i++) { if (/2 \/ 10/.test(await page.textContent('body'))) { advanced = true; break; } await page.waitForTimeout(200); if (i === 20) await page.screenshot({ path: `${OUT}/60-server-repeats.png`, fullPage: true }); }

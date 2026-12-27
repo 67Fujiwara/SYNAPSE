@@ -254,6 +254,8 @@ app.post('/api/transcribe', async (c) => {
   const context = String(form.get('context') ?? '').slice(0, 300);
   // Noisy place (mic sensitivity 'low'): a stricter confidence gate on what Whisper returns.
   const noisy = form.get('noisy') === '1';
+  // Preview of a clip still being recorded (live words on phones): decode fast, the final clip follows.
+  const interim = form.get('interim') === '1';
   const prompt = context ? `${WHISPER_PROMPT} The other person just said: "${context}"` : WHISPER_PROMPT;
 
   // 1) Workers AI Whisper (default): free tier, no key, runs on Cloudflare.
@@ -268,7 +270,7 @@ app.post('/api/transcribe', async (c) => {
         language: 'en',
         vad_filter: true,
         initial_prompt: prompt,
-        beam_size: 5,
+        beam_size: interim ? 1 : 5,
         condition_on_previous_text: false,
       })) as { text?: string; segments?: { no_speech_prob?: number; avg_logprob?: number }[] };
       const text = (out.text ?? '').trim();
@@ -276,7 +278,7 @@ app.post('/api/transcribe', async (c) => {
       if (!text || looksHallucinated(text) || lowConfidence(out.segments, noisy)) {
         return c.json({ text: '', engine: 'workers-ai', dropped: text || '(empty)', bytes: audio.size });
       }
-      return c.json({ text, engine: 'workers-ai', bytes: audio.size, type: audio.type });
+      return c.json({ text, engine: 'workers-ai', bytes: audio.size, type: audio.type, interim });
     } catch (err) {
       if (!c.env.STT_API_KEY) return c.json({ error: `Workers AI transcription failed: ${err instanceof Error ? err.message : String(err)}` }, 502);
       // fall through to the external API

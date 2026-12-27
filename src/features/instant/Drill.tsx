@@ -149,6 +149,10 @@ export function Drill({
     const r = new WebSpeechRecognizer('en-US');
     return r.supported ? r : null;
   }, [server]);
+  // Live words while speaking: Chrome's engine on a PC, Whisper previews everywhere else (phones).
+  useEffect(() => {
+    recognizer.setInterim?.(settings.liveWords && !liveRec);
+  }, [recognizer, liveRec, settings.liveWords]);
   const liveBuf = useRef('');
   const liveTimer = useRef<number | null>(null);
   /** PC answer phase: Chrome's sentence is in, Whisper's is not yet — judge on Chrome's after LIVE_WAIT_MS. */

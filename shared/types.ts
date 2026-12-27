@@ -84,6 +84,8 @@ export interface Settings {
   sttEngine: SttEngine;
   /** Show a player for the last clip sent to the server (debugging recognition). */
   debugClips: boolean;
+  /** Server engine: show a preview transcript while still speaking (extra Whisper calls). */
+  liveWords: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -104,6 +106,7 @@ export const DEFAULT_SETTINGS: Settings = {
   micSensitivity: 'normal',
   sttEngine: 'server',
   debugClips: false,
+  liveWords: true,
 };
 
 // ---- /api/chat --------------------------------------------------------------

@@ -1,6 +1,7 @@
 import type { RecognitionResult, Recognizer, VadOptions } from './types';
 import type { MicSensitivity } from '@shared/types';
 import { api } from '../api/client';
+import { INTERIM_MAX_FAILS, interimDue } from './interim';
 
 /**
  * Server-side recognizer: records with MediaRecorder and posts the clip to
@@ -85,6 +86,14 @@ export class ServerRecognizer implements Recognizer {
   private keepAlive = false;
   private wantListening = false;
   private busy = 0; // uploads in flight
+  // Interim previews: while a clip is being spoken, the audio so far is transcribed every little while
+  // (see interim.ts), so phones without browser recognition still show words as they are said.
+  private interim = true;
+  private clipGen = 0; // bumped per clip; a preview that comes back for an older clip is dropped
+  private previewInFlight = false;
+  private previewPending = false; // requestData() asked, waiting for ondataavailable
+  private previewAt = 0; // when the last preview was requested
+  private previewFails = 0;
   /** The AI's last line, sent with each clip so Whisper knows the context. */
   context = '';
   /** Last clip that was sent (for the "play what the mic heard" debug button). */
@@ -145,6 +154,10 @@ export class ServerRecognizer implements Recognizer {
     this.levelCb = cb;
   }
 
+  setInterim(on: boolean) {
+    this.interim = on;
+  }
+
   private pickMime(): string | undefined {
     return ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((m) => MediaRecorder.isTypeSupported(m));
   }
@@ -170,11 +183,23 @@ export class ServerRecognizer implements Recognizer {
       this.speechAt = 0;
       this.loudMs = 0;
       this.loudRun = 0;
+      this.clipGen += 1;
+      this.previewAt = 0;
+      this.previewPending = false;
+      this.previewFails = 0;
+      const gen = this.clipGen;
       rec.ondataavailable = (e) => {
         if (e.data.size > 0) this.chunks.push(e.data);
+        // A requestData() snapshot landed: everything recorded so far is in `chunks` (header first), send it as a preview.
+        if (this.previewPending && this.rec === rec) {
+          this.previewPending = false;
+          void this.sendPreview(gen, rec.mimeType);
+        }
       };
       rec.onstop = () => void this.finish(rec.mimeType);
-      rec.start(); // one complete container per clip (safer than timeslices, esp. mp4 on iOS)
+      // No timeslice: the clip stays one container. Previews only ask for the data so far (requestData),
+      // which keeps the final file intact even where chunked recording is shaky (mp4 on iOS).
+      rec.start();
       this.startedAt = Date.now();
       this.stateCb(true);
       this.startVad();
@@ -192,6 +217,7 @@ export class ServerRecognizer implements Recognizer {
     const rec = this.rec;
     if (!rec) return;
     this.rec = null;
+    this.previewPending = false;
     if (this.speechAt) this.speechEndCb();
     this.stateCb(false);
     if (rec.state !== 'inactive') rec.stop(); // -> onstop -> finish()
@@ -267,8 +293,49 @@ export class ServerRecognizer implements Recognizer {
         this.endClip(); // speech, then silence -> done
         return;
       }
-      if (now - this.startedAt > this.maxMs) this.endClip();
+      if (now - this.startedAt > this.maxMs) {
+        this.endClip();
+        return;
+      }
+      this.maybePreview(now);
     }, 50);
+  }
+
+  // ---- interim previews ----------------------------------------------------------------------
+  /** Ask the recorder for the audio so far when a preview is due (the upload happens in ondataavailable). */
+  private maybePreview(now: number) {
+    const rec = this.rec;
+    if (!this.interim || !rec || !this.speechAt || this.muted) return;
+    if (this.previewInFlight || this.previewPending || this.previewFails >= INTERIM_MAX_FAILS) return;
+    if (!interimDue(now - this.speechAt, this.previewAt ? now - this.previewAt : Infinity)) return;
+    if (rec.state !== 'recording') return;
+    this.previewAt = now;
+    this.previewPending = true;
+    try {
+      rec.requestData();
+    } catch {
+      this.previewPending = false;
+      this.previewFails = INTERIM_MAX_FAILS; // this recorder can't snapshot: no previews for this clip
+    }
+  }
+
+  private async sendPreview(gen: number, mime: string) {
+    const blob = new Blob(this.chunks, { type: mime || 'audio/webm' });
+    if (blob.size < 1000) return;
+    this.previewInFlight = true;
+    this.busy += 1;
+    try {
+      const text = await api.transcribe(blob, this.context, this.strict, true);
+      // The clip ended (its final transcript wins) or a new one began meanwhile: this preview is stale.
+      if (gen !== this.clipGen || !this.rec) return;
+      if (text) this.resultCb({ final: '', interim: text, clipStartedAt: this.speechAt || this.startedAt });
+    } catch {
+      this.previewFails += 1; // quietly: the final clip still goes through the normal path
+    } finally {
+      this.previewInFlight = false;
+      this.busy -= 1;
+      this.releaseMic();
+    }
   }
 
   private stopVad() {
