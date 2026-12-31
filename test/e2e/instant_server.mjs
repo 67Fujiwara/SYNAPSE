@@ -30,6 +30,7 @@ await ctx.addInitScript((token) => {
 let uploads = 0;
 let previews = 0; // interim snapshots (the audio so far, while still speaking)
 let noise = false;
+let hesitate = false; // the next clip holds only "I"; the sentence follows in the clip after
 let page;
 const contract = (s) => s.replace(/\bI am\b/g, "I'm").replace(/\bdo not\b/g, "don't").replace(/\.$/, '');
 const firstWords = (s) => s.split(' ').slice(0, 2).join(' ');
@@ -44,6 +45,7 @@ await ctx.route('**/api/transcribe', async (r) => {
   }
   uploads++;
   await new Promise((res) => setTimeout(res, 400));
+  if (hesitate && text) { hesitate = false; return r.fulfill({ json: { text: 'I', engine: 'mock' } }); }
   await r.fulfill({ json: { text, engine: 'mock' } });
 });
 await fetch('http://127.0.0.1:8787/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ sttEngine: 'server', ttsEngine: 'browser', uiLang: 'en', silenceSec: 1.0 }) });
@@ -99,5 +101,14 @@ await page.waitForTimeout(900);
 body = await page.textContent('body');
 console.log('right after Next: still on cue (no instant NG):', /3 \/ 10/.test(body) && !/Repeat the model/.test(body));
 await page.screenshot({ path: `${OUT}/62-server-after-next.png`, fullPage: true });
+// Cue 3, hesitant: the first clip is just "I" (a pause mid-sentence), the rest arrives with the next burst 2 s later.
+// Before: judged on "I" (8%). Now the short clip waits for a continuation and both clips make one answer.
+hesitate = true;
+const tH = Date.now();
+for (let i = 0; i < 120; i++) { if (/Repeat the model/.test(await page.textContent('body'))) break; await page.waitForTimeout(150); }
+body = await page.textContent('body');
+const saidH = (await page.locator('p:has-text("You said")').first().textContent().catch(() => '')) ?? '';
+const scoreH = Number(body.match(/(\d+)%/)?.[1] ?? 0);
+console.log('hesitant answer ("I" … rest 2 s later) -> one answer:', scoreH >= 70 && saidH.split(' ').length >= 5, `| score ${scoreH}% | ${saidH.trim()} | in ${((Date.now() - tH) / 1000).toFixed(1)} s`);
 console.log('errors:', errors);
 await browser.close();

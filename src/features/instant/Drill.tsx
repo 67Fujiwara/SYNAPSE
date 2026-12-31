@@ -26,6 +26,12 @@ const NOISE_GRACE_SEC = 1.5;
 /** One repeat is credited with at most this many seconds of speaking (the rest was a pause). */
 const REPEAT_MAX_SEC = 6;
 const LIVE_WAIT_MS = 2500;
+/** …but never judge on Chrome's words while Whisper is still hearing or transcribing a clip (up to this long). */
+const LIVE_WAIT_MAX_MS = 12_000;
+/** Server engine: a clip that does not pass yet waits this long for a continuation ("I … was a control panel"). */
+const CONTINUE_WAIT_MS = 1500;
+/** Repeat phase: the same utterance heard by both engines counts once (the second report inside this window is dropped). */
+const REPEAT_DUP_MS = 2500;
 
 export interface RoundEntry {
   item: InstantItem;
@@ -155,6 +161,10 @@ export function Drill({
   }, [recognizer, liveRec, settings.liveWords]);
   const liveBuf = useRef('');
   const liveTimer = useRef<number | null>(null);
+  /** What Whisper's mic is doing right now: a clip being spoken or uploaded will bring words of its own. */
+  const serverState = useRef<'idle' | 'speaking' | 'transcribing'>('idle');
+  /** Last counted repeat (which engine, when): the other engine's report of the same words is a duplicate. */
+  const lastCounted = useRef<{ at: number; engine: 'live' | 'server' | '' }>({ at: 0, engine: '' });
   /** PC answer phase: Chrome's sentence is in, Whisper's is not yet — judge on Chrome's after LIVE_WAIT_MS. */
   const liveWait = useRef<number | null>(null);
   const noteTimer = useRef<number | null>(null);
@@ -204,15 +214,16 @@ export function Drill({
         setPlaying(false);
         repeatMark.current = performance.now();
         if (liveRec && phaseRef.current === 'result') {
-          // Whisper stays muted for the repeat phase; the live engine takes over until Next.
+          // PC: Chrome's live engine shows the words and counts a repeat the moment it is finished.
           liveBuf.current = '';
           setRepeatLive('');
           liveRec.setKeepAlive(true);
           liveRec.start();
-        } else {
-          recognizer.setMuted(false);
-          recognizer.start(); // idempotent; belt and braces after the unmute
         }
+        // Whisper listens as well (on a PC as the backup: when Chrome mishears a voice or has no
+        // network, the repeats still count — the same report from both engines is counted once).
+        recognizer.setMuted(false);
+        recognizer.start(); // idempotent; belt and braces after the unmute
       }
     },
     [recognizer, liveRec, synth, settings.rate, settings.voice],
@@ -220,13 +231,22 @@ export function Drill({
 
   /** One repeat heard (a final chunk): count it now if it already matches; otherwise wait for the rest. */
   const takeRepeat = useCallback(
-    (final: string, immediate: boolean) => {
+    (final: string, immediate: boolean, engine: 'live' | 'server') => {
       const have = repeatsRef.current;
       if (have >= repeatTarget) return;
-      const text = (liveBuf.current + ' ' + final).trim();
+      const text = ((engine === 'live' ? liveBuf.current : '') + ' ' + final).trim();
       const { count, best } = countRepeats(itemRef.current.answer, text, repeatTarget - have);
+      if (count > 0) {
+        const prev = lastCounted.current;
+        if (prev.engine && prev.engine !== engine && Date.now() - prev.at < REPEAT_DUP_MS) {
+          // The other engine already counted these words.
+          if (engine === 'live') liveBuf.current = '';
+          return;
+        }
+        lastCounted.current = { at: Date.now(), engine };
+      }
       if (count > 0 || immediate) {
-        liveBuf.current = '';
+        if (engine === 'live') liveBuf.current = '';
         setRepeatLog((l) => [...l, { text, score: best, count }]);
         if (count > 0) {
           repeatsRef.current = Math.min(repeatTarget, have + count);
@@ -238,7 +258,7 @@ export function Drill({
           practiceWords.current += count * itemRef.current.answer.trim().split(/\s+/).filter(Boolean).length;
           repeatMark.current = now;
         }
-      } else liveBuf.current = text; // partial (Chrome splits one sentence into pieces): keep collecting
+      } else if (engine === 'live') liveBuf.current = text; // partial (Chrome splits one sentence into pieces): keep collecting
     },
     [repeatTarget],
   );
@@ -328,6 +348,11 @@ export function Drill({
   /** A "speech start" that produced no words was noise: give the clock back. */
   const revertToCue = useCallback(() => {
     if (phaseRef.current !== 'speaking') return;
+    if (heardRef.current.trim() || liveHeard.current.trim()) {
+      // Something was heard before this empty clip: judge it instead of pretending it was noise.
+      void finalize(bestHeard(), false);
+      return;
+    }
     clearTimer(noiseTimer);
     clearTimer(finishTimer);
     speechAt.current = 0;
@@ -336,7 +361,8 @@ export function Drill({
     setMic('idle');
     setPhaseBoth('cue');
     armClock(Math.max(NOISE_GRACE_SEC, (deadline.current - performance.now()) / 1000));
-  }, [armClock]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [armClock, finalize]);
 
   /** Show the current cue and start the clock. */
   const showCue = useCallback(() => {
@@ -355,6 +381,8 @@ export function Drill({
     armClock(limitSec);
     liveBuf.current = '';
     liveHeard.current = '';
+    lastCounted.current = { at: 0, engine: '' };
+    serverState.current = 'idle';
     setRepeatLive('');
     recognizer.setMuted(false);
     recognizer.start();
@@ -414,15 +442,20 @@ export function Drill({
       setPhaseBoth('speaking');
     };
     recognizer.onSpeechStart(() => {
+      if (server) serverState.current = 'speaking';
       if (phaseRef.current === 'cue') {
         markSpeechStart();
         // No words within this long -> it was noise (the browser engine answers fast; Whisper has to upload first).
         clearTimer(noiseTimer);
         noiseTimer.current = window.setTimeout(revertToCue, server ? 12_000 : 4_000);
+      } else if (phaseRef.current === 'speaking' && server) {
+        // More speech after a clip already came back ("I … was a control panel"): its words decide, not the timer.
+        clearTimer(finishTimer);
       }
       if (phaseRef.current !== 'done') setMic('speaking');
     });
     recognizer.onSpeechEnd(() => {
+      if (server) serverState.current = 'transcribing';
       if (phaseRef.current === 'done') return;
       setMic(server ? 'transcribing' : 'idle');
       // Browser engine: a speech end with no words shortly after is noise. (The server engine
@@ -432,14 +465,22 @@ export function Drill({
     if (recognizer instanceof ServerRecognizer) {
       // Every clip reports back, even when Whisper heard nothing: that is how a noise burst is told apart from speech.
       recognizer.onClip = (_blob, text) => {
+        serverState.current = 'idle';
         if (text.trim()) return;
         if (phaseRef.current === 'speaking') {
-          // Whisper heard nothing. If Chrome heard a sentence, that was the answer; otherwise it was noise.
-          if (liveHeard.current.split(/\s+/).filter(Boolean).length >= 2) void finalize(liveHeard.current, false);
+          // Whisper heard nothing in this clip. Words from an earlier clip (or Chrome) are the answer; otherwise it was noise.
+          if (heardRef.current.trim()) armFinish(600);
+          else if (liveHeard.current.split(/\s+/).filter(Boolean).length >= 2) void finalize(liveHeard.current, false);
           else revertToCue();
         } else if (phaseRef.current === 'result') setMic('idle');
       };
     }
+    /** Judge after `wait` ms — unless Whisper is in the middle of a clip, whose words will re-arm this. */
+    const armFinish = (wait: number) => {
+      clearTimer(finishTimer);
+      if (server && serverState.current !== 'idle') return;
+      finishTimer.current = window.setTimeout(() => void finalize(bestHeard(), false), wait);
+    };
     recognizer.onResult(({ final, interim, clipStartedAt }) => {
       const p = phaseRef.current;
       if (clipStartedAt && clipStartedAt < cueAt.current) return; // from the previous screen
@@ -456,11 +497,11 @@ export function Drill({
         if (final) {
           heardRef.current = (heardRef.current + ' ' + final).trim();
           setHeard(heardRef.current);
-          clearTimer(finishTimer);
           clearTimer(liveWait);
-          // Server clips already end at silence; the browser engine needs a settle time.
-          const wait = server ? 250 : Math.max(900, settings.silenceSec * 1000);
-          finishTimer.current = window.setTimeout(() => void finalize(bestHeard(), false), wait);
+          // Server clips already end at silence: a passing answer is judged at once, anything else gets a
+          // moment for a continuation (a hesitant learner pauses mid-sentence). The browser engine needs a settle time.
+          const wait = server ? (scoreAnswer(itemRef.current, bestHeard()).passed ? 250 : CONTINUE_WAIT_MS) : Math.max(900, settings.silenceSec * 1000);
+          armFinish(wait);
         } else if (interim) {
           setHeard((heardRef.current + ' ' + interim).trim());
           clearTimer(finishTimer);
@@ -472,7 +513,7 @@ export function Drill({
         setRepeatLive('');
         if (isNextCommand(final, itemRef.current.answer)) return nextRef.current(); // "next question" -> move on
         if (isRetryCommand(final, itemRef.current.answer)) return resetAnswer();
-        takeRepeat(final, true); // Whisper gives whole clips: judge each one at once
+        takeRepeat(final, true, 'server'); // Whisper gives whole clips: judge each one at once
       }
     });
     // Live engine for the repeat phase (PC): words appear as they are spoken; a repeat counts when complete.
@@ -496,7 +537,21 @@ export function Drill({
           // Chrome already has the sentence. If it passes, don't make the learner wait for Whisper;
           // if not, give Whisper a bounded chance to hear it better, then judge on what Chrome heard.
           if (scoreAnswer(itemRef.current, liveHeard.current).passed) void finalize(liveHeard.current, false);
-          else liveWait.current = window.setTimeout(() => void finalize(bestHeard(), false), LIVE_WAIT_MS);
+          else {
+            // Chrome often ends a "sentence" at a pause ("I" … "was a control panel"): while Whisper is still
+            // hearing or transcribing, its words are coming — keep waiting (bounded), then judge on the best text.
+            const since = Date.now();
+            const judge = () => {
+              const ph = phaseRef.current;
+              if (ph !== 'cue' && ph !== 'speaking') return;
+              if (serverState.current !== 'idle' && Date.now() - since < LIVE_WAIT_MAX_MS) {
+                liveWait.current = window.setTimeout(judge, 400);
+                return;
+              }
+              void finalize(bestHeard(), false);
+            };
+            liveWait.current = window.setTimeout(judge, LIVE_WAIT_MS);
+          }
         } else if (interim) {
           setHeard((liveHeard.current + ' ' + interim).trim());
           setMic('speaking');
@@ -512,11 +567,11 @@ export function Drill({
       if (final) {
         setRepeatLive('');
         setMic('idle');
-        takeRepeat(final, false);
+        takeRepeat(final, false, 'live');
         clearTimer(liveTimer);
         // Nothing more for a while: whatever is left in the buffer was a miss. Log it so the learner sees why.
         liveTimer.current = window.setTimeout(() => {
-          if (liveBuf.current) takeRepeat('', true);
+          if (liveBuf.current) takeRepeat('', true, 'live');
         }, 1_500);
       }
     });

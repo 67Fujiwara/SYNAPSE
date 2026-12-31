@@ -47,6 +47,11 @@ await ctx.route('**/api/instant/generate', async (r) => {
   const res = await fetch('http://127.0.0.1:8787/api/instant/items', { method: 'POST', headers: H, body: JSON.stringify({ items }) });
   await r.fulfill({ status: 200, body: await res.text(), headers: { 'Content-Type': 'application/json' } });
 });
+// A clean slate for the two topics this suite drives: items left by an earlier run would skip the generate step.
+{
+  const all = await (await fetch('http://127.0.0.1:8787/api/instant/items', { headers: H })).json();
+  for (const it of all.filter((i) => i.topic === 'pattern:a1' || i.topic === 'combo:b10+b8')) await fetch(`http://127.0.0.1:8787/api/instant/items/${it.id}`, { method: 'DELETE', headers: H });
+}
 await fetch('http://127.0.0.1:8787/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ sttEngine: 'browser', ttsEngine: 'browser', uiLang: 'ja' }) });
 const page = await ctx.newPage();
 await page.goto('http://127.0.0.1:5173/instant');

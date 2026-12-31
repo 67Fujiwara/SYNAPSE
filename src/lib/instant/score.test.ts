@@ -62,3 +62,14 @@ describe('nextMastered', () => {
     expect(nextMastered(2, false, 0.5, spec)).toBe(0);
   });
 });
+
+describe('situation keywords with contractions', () => {
+  const item = { level: 1, cueKind: 'situation' as const, answer: "I'm not that into sports.", alternatives: ["I'm not really into sports."], keywords: ["I'm not that"] };
+  it('counts a contracted key phrase when the learner says it contracted or expanded', () => {
+    expect(scoreAnswer(item, "I'm not that into sports")).toMatchObject({ score: 100, passed: true, keywordMisses: [] });
+    expect(scoreAnswer(item, 'I am not that into sports')).toMatchObject({ score: 100, passed: true });
+  });
+  it('still halves the score when the key phrase is missing', () => {
+    expect(scoreAnswer(item, "I'm not really into sports").score).toBeLessThanOrEqual(50);
+  });
+});

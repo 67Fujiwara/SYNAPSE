@@ -49,7 +49,9 @@ export function scoreAnswer(item: ScoreInput, heard: string): ScoreResult {
   const words = normalize(said);
   const keywordHits: string[] = [];
   const keywordMisses: string[] = [];
-  for (const k of item.keywords) (containsPhrase(words, k) ? keywordHits : keywordMisses).push(k);
+  // The learner's words were contraction-expanded above, so expand the key phrase too ("I'm not that" -> "I am not that");
+  // otherwise a situation drill built on a contracted pattern could never score above 50%.
+  for (const k of item.keywords) (containsPhrase(words, expandContractions(k)) ? keywordHits : keywordMisses).push(k);
 
   let score = chosen.align.score;
   if (item.cueKind === 'situation' && item.keywords.length > 0) {

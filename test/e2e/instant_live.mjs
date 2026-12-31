@@ -126,6 +126,12 @@ await page.evaluate(() => window.__emit('next question', true));
 await page.waitForTimeout(400);
 const dt4 = await untilResult(15000);
 console.log('Whisper-only answer still judged (Chrome silent):', dt4 >= 0, `(${dt4} ms)`, '| uploads', uploads);
+// ---- Repeat phase with Chrome silent (mishearing voice / no network): the fake mic's next bursts reach Whisper,
+// which counts the three repeats and the round moves on. Before, Whisper stayed muted here and nothing ever counted.
+const tR = Date.now();
+let moved = false;
+while (Date.now() - tR < 18000) { if (/5 \/ 10/.test(await page.textContent('body'))) { moved = true; break; } await sleep(200); }
+console.log('Chrome silent in the repeat phase -> Whisper counts 3 repeats -> 5/10:', moved, `(${((Date.now() - tR) / 1000).toFixed(1)} s)`);
 await page.screenshot({ path: `${OUT}/80-live-repeat.png`, fullPage: true });
 await page.waitForTimeout(400);
 const spokenOk = attemptPosts.length >= 3 && attemptPosts.every((a) => typeof a.durationSec === 'number') && attemptPosts.some((a) => a.durationSec > 0);
